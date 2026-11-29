@@ -1305,13 +1305,34 @@ export class WastelandRenderer {
       ctx.restore();
     }
 
-    // 2. Prism Drones: painted autonomous wingman combat rigs with grounded shadows & exhaust
+    // 2. Prism Drones: agile autonomous wingman interceptors with swoop trails, target tracking & firing recoil
     const droneArt = sprites.getArt('deploy_prism_drone');
     const droneShadow = sprites.getShadow('deploy_prism_drone');
     const drones = getPrismDronePositions(state.player);
     for (const d of drones) {
       const rot = d.angle + Math.PI / 2;
       const sz = d.evolved ? 30 : 26;
+      const flameCol = d.evolved ? '#f6c453' : '#45e8d8';
+      const spd = Math.hypot(d.vx, d.vy);
+
+      // Sleek tapered plasma contrail behind swooping wingmen
+      if (d.trail.length >= 2) {
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        for (let ti = 1; ti < d.trail.length; ti++) {
+          const frac = ti / d.trail.length;
+          ctx.strokeStyle = flameCol;
+          ctx.globalAlpha = frac * 0.38;
+          ctx.lineWidth = 1.2 + frac * 2.4;
+          ctx.beginPath();
+          ctx.moveTo(d.trail[ti - 1].x, d.trail[ti - 1].y);
+          ctx.lineTo(d.trail[ti].x, d.trail[ti].y);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
       ctx.save();
       ctx.translate(d.x, d.y);
 
@@ -1319,24 +1340,48 @@ export class WastelandRenderer {
         ctx.save();
         ctx.translate(4, 7);
         ctx.rotate(rot);
-        ctx.globalAlpha = 0.68;
+        ctx.globalAlpha = 0.65;
         ctx.drawImage(droneShadow, -sz / 2, -sz / 2, sz, sz);
         ctx.restore();
       }
 
       ctx.rotate(rot);
-      // Tiny glowing thruster spark at rear
+      // Subtle aerodynamic banking roll when strafing perpendicular to aim nose
+      const lateralSpeed = -Math.sin(d.angle) * d.vx + Math.cos(d.angle) * d.vy;
+      const bankScaleX = 1 - Math.min(0.18, Math.abs(lateralSpeed) / 1400);
+      ctx.scale(bankScaleX, 1);
+
+      // Dynamic velocity-stretched thruster jet at rear
+      const flameLen = Math.min(11, 4.6 + spd * 0.018);
       ctx.globalCompositeOperation = 'lighter';
-      ctx.fillStyle = d.evolved ? '#f6c453' : '#45e8d8';
-      ctx.globalAlpha = 0.72;
+      ctx.fillStyle = flameCol;
+      ctx.globalAlpha = 0.78;
       ctx.beginPath();
-      ctx.ellipse(0, sz * 0.44, 2.5, 5.2, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, sz * 0.42 + flameLen * 0.25, 2.4, flameLen, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = 1;
 
       if (droneArt) {
         ctx.drawImage(droneArt, -sz / 2, -sz / 2, sz, sz);
+      }
+
+      // Crisp muzzle flash flare at drone nose on shot release
+      if (d.muzzleFlash > 0.05) {
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.fillStyle = d.evolved ? '#fff1b8' : '#b8fbff';
+        ctx.globalAlpha = d.muzzleFlash * 0.92;
+        ctx.beginPath();
+        ctx.arc(0, -sz * 0.44, 3.2 + d.muzzleFlash * 4.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = flameCol;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(0, -sz * 0.44);
+        ctx.lineTo(0, -sz * 0.44 - 7 * d.muzzleFlash);
+        ctx.stroke();
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = 1;
       }
       ctx.restore();
     }

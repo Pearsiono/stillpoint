@@ -27,7 +27,7 @@ export const MODULES: Record<ModuleId, ModuleDef> = {
     unlockCost: 0,
     iconKey: 'singularity_lance',
     accent: '#e5b34c',
-    line: 'First hit after leaving slow-mo deals +60% damage and is a guaranteed crit'
+    line: 'First weapon hit after leaving slow-mo deals +45% damage and crits (1.8s CD)'
   },
   point_blank: {
     id: 'point_blank',
@@ -37,7 +37,7 @@ export const MODULES: Record<ModuleId, ModuleDef> = {
     unlockCost: 0,
     iconKey: 'nova_pulse',
     accent: '#e08538',
-    line: '+50% damage within 150px, -25% beyond 240px'
+    line: '+35% damage within 150px, -20% beyond 240px'
   },
   snap_focus: {
     id: 'snap_focus',
@@ -47,7 +47,7 @@ export const MODULES: Record<ModuleId, ModuleDef> = {
     unlockCost: 0,
     iconKey: 'pulse_lance',
     accent: '#4cb5ab',
-    line: 'First 0.8s of slow-mo deals +70% damage; holding longer deals -25%'
+    line: 'First 0.8s of slow-mo deals +38% damage (1.6s CD); holding longer deals -20%'
   },
   emergency_vent: {
     id: 'emergency_vent',
@@ -67,7 +67,7 @@ export const MODULES: Record<ModuleId, ModuleDef> = {
     unlockCost: 140,
     iconKey: 'void_mortars',
     accent: '#dfa436',
-    line: 'Shots pierce +1 and knock foes back; -25% shot speed, -15% fire rate'
+    line: '+15% damage, shots pierce +1 and knock foes back; -20% shot speed, -10% fire rate'
   },
   ricochet_rig: {
     id: 'ricochet_rig',
@@ -77,17 +77,17 @@ export const MODULES: Record<ModuleId, ModuleDef> = {
     unlockCost: 185,
     iconKey: 'ricochet_shard',
     accent: '#5ce1e6',
-    line: 'Single-target shots bounce once to a nearby foe for 70% damage, -8% base damage'
+    line: 'Direct shots ricochet a 65% damage bolt to a nearby foe on first hit, -6% base damage'
   },
   specialist_lock: {
     id: 'specialist_lock',
     name: 'Twin-Slot Rig',
     category: 'combat',
-    points: 3,
+    points: 4,
     unlockCost: 230,
     iconKey: 'rail_turret',
     accent: '#ff7b47',
-    line: 'Cap weapon slots at 2; starter begins LV 2 and all weapons fire 32% faster'
+    line: 'Cap weapon slots at 2; starter begins LV 2 and all weapons fire 22% faster'
   },
 
   // Movement & Focus Loops
@@ -109,7 +109,7 @@ export const MODULES: Record<ModuleId, ModuleDef> = {
     unlockCost: 0,
     iconKey: 'swarm_missiles',
     accent: '#e0632b',
-    line: 'Drops an armed proximity blast mine every 115px moved'
+    line: 'Drops a scaling proximity blast mine every 140px moved'
   },
   momentum_drive: {
     id: 'momentum_drive',
@@ -119,7 +119,7 @@ export const MODULES: Record<ModuleId, ModuleDef> = {
     unlockCost: 135,
     iconKey: 'kinetic_thrusters',
     accent: '#5cd68d',
-    line: 'Moving ramps fire rate up to +40%; stopping drops it to -15%'
+    line: 'Moving ramps fire rate up to +32%; stopping drops it to -12%'
   },
   graze_spark: {
     id: 'graze_spark',
@@ -129,7 +129,7 @@ export const MODULES: Record<ModuleId, ModuleDef> = {
     unlockCost: 155,
     iconKey: 'arc_tether',
     accent: '#6fa8ff',
-    line: 'Every 3 grazes fires a homing lightning lance and pulls nearby XP'
+    line: 'Every 3 grazes fires a scaling homing lightning lance and pulls nearby XP'
   },
   exit_vortex: {
     id: 'exit_vortex',
@@ -139,7 +139,7 @@ export const MODULES: Record<ModuleId, ModuleDef> = {
     unlockCost: 170,
     iconKey: 'singularity_core',
     accent: '#a974e8',
-    line: 'Exiting slow-mo leaves a 2.5s pulling rift behind you (5s cooldown)'
+    line: 'Exiting slow-mo leaves a 2.5s scaling pulling rift behind you (5s cooldown)'
   },
   focus_surge: {
     id: 'focus_surge',
@@ -149,7 +149,7 @@ export const MODULES: Record<ModuleId, ModuleDef> = {
     unlockCost: 215,
     iconKey: 'chrono_capacitor',
     accent: '#7bf7ff',
-    line: 'Entering slow-mo at 5+ graze combo gives 1.6s zero focus drain and resets core (5s CD)'
+    line: 'Entering slow-mo at 5+ graze combo gives 1.2s zero focus drain and resets core (6.5s CD)'
   },
 
   // Defense & Status Tricks
@@ -197,11 +197,11 @@ export const MODULES: Record<ModuleId, ModuleDef> = {
     id: 'emp_shell',
     name: 'EMP Bulkhead',
     category: 'tactics',
-    points: 3,
+    points: 2,
     unlockCost: 195,
     iconKey: 'aegis_dome',
     accent: '#82c4e8',
-    line: '+20 starting shield; breaking shield erases nearby bullets and stuns foes (10s CD)'
+    line: '+20 max shield; breaking shield erases nearby bullets and stuns foes (10s CD)'
   },
   cryo_shatter: {
     id: 'cryo_shatter',
@@ -221,7 +221,7 @@ export const MODULES: Record<ModuleId, ModuleDef> = {
     unlockCost: 175,
     iconKey: 'phase_daggers',
     accent: '#d94842',
-    line: 'Disables shield; every 12 kills drops a healing blood cell (+10 HP and +20% speed)'
+    line: 'Disables shield; every 12 kills or 25 boss hits drops a blood cell (+10 HP, +20% speed)'
   },
   chain_detonate: {
     id: 'chain_detonate',
@@ -231,7 +231,7 @@ export const MODULES: Record<ModuleId, ModuleDef> = {
     unlockCost: 180,
     iconKey: 'catalyst_surge',
     accent: '#e05fa8',
-    line: 'Crits prime foes for 3s; killing primed targets blasts nearby foes for 22% max HP'
+    line: 'Crits prime foes for 3s; killing primed targets blasts nearby foes for 18% max HP'
   },
 
   // Risk Traits (negative point cost expands Pick-10 budget up to 16)
@@ -243,7 +243,7 @@ export const MODULES: Record<ModuleId, ModuleDef> = {
     unlockCost: 110,
     iconKey: 'berserk',
     accent: '#d4423b',
-    line: '-30% max HP for +2 loadout points'
+    line: '-25% max HP for +2 loadout points'
   },
   risk_drain: {
     id: 'risk_drain',
@@ -253,7 +253,7 @@ export const MODULES: Record<ModuleId, ModuleDef> = {
     unlockCost: 110,
     iconKey: 'shatter_mine',
     accent: '#cf512a',
-    line: '+40% focus drain for +2 loadout points'
+    line: '+45% focus drain and +20% core cooldown for +2 loadout points'
   },
   risk_strict: {
     id: 'risk_strict',

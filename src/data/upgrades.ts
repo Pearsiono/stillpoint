@@ -5,6 +5,7 @@ import {
   PassiveId,
   PlayerState,
   UpgradeChoice,
+  VesselId,
   WeaponDef,
   WeaponId
 } from '../types';
@@ -19,19 +20,19 @@ export const PACTS: Record<
   bloodlust: {
     id: 'bloodlust',
     name: 'Bloodlust',
-    trade: '+40% DMG, faster foes',
+    trade: '+32% DMG, faster foes',
     accent: '#ff3b5c'
   },
   glass_cannon: {
     id: 'glass_cannon',
     name: 'Fracture',
-    trade: '+55% slow-mo DMG, -20% HP',
+    trade: '+40% slow-mo DMG, -20% HP',
     accent: '#ff7a1a'
   },
   bullet_magnet: {
     id: 'bullet_magnet',
     name: 'Overdrive',
-    trade: '+75% graze, +25% enemy shot speed',
+    trade: '+75% graze, +22% enemy shot speed',
     accent: '#d96bff'
   },
   greed: {
@@ -43,25 +44,25 @@ export const PACTS: Record<
   chronos: {
     id: 'chronos',
     name: 'Chronos',
-    trade: '+50% max focus, -15% speed',
+    trade: '+35% max focus & +25% charge, -10% speed',
     accent: '#4cb5ab'
   },
   berserker: {
     id: 'berserker',
     name: 'Fury',
-    trade: '+35% fire rate, +20% damage taken',
+    trade: '+28% fire rate, +20% damage taken',
     accent: '#e0632b'
   },
   colossus: {
     id: 'colossus',
     name: 'Colossus',
-    trade: '+45% area, +20% foes',
+    trade: '+35% area, +25% foes',
     accent: '#7bf7ff'
   },
   execution: {
     id: 'execution',
     name: 'Reaper',
-    trade: '+25% crit, no heal drops',
+    trade: '+20% crit, no heal drops & -40% healing',
     accent: '#d94842'
   }
 };
@@ -304,7 +305,7 @@ export const PASSIVES: Record<PassiveId, PassiveDef> = {
     name: 'Flux Coil',
     pairsWith: 'arc_tether',
     accent: '#6fa8ff',
-    shortStat: '+13% fire rate, -12% core cooldown',
+    shortStat: '+11% fire rate, -10% core cooldown',
     maxLevel: 5
   },
   aether_lens: {
@@ -320,7 +321,7 @@ export const PASSIVES: Record<PassiveId, PassiveDef> = {
     name: 'Singularity Core',
     pairsWith: 'void_mortars',
     accent: '#b97aff',
-    shortStat: '+15% damage, +20% core damage',
+    shortStat: '+13% damage, +18% core damage',
     maxLevel: 5
   },
   graze_conduit: {
@@ -352,7 +353,7 @@ export const PASSIVES: Record<PassiveId, PassiveDef> = {
     name: 'Reactive Plating',
     pairsWith: 'nova_pulse',
     accent: '#ff9f43',
-    shortStat: '+1 armor, +12 max shield',
+    shortStat: '+1 armor, +14 max shield, faster shield regen',
     maxLevel: 5
   },
   overclock_core: {
@@ -376,7 +377,7 @@ export const PASSIVES: Record<PassiveId, PassiveDef> = {
     name: 'Targeting Array',
     pairsWith: 'swarm_missiles',
     accent: '#ff7b47',
-    shortStat: '+16% boss damage and tighter homing',
+    shortStat: '+15% boss & elite damage and tighter homing',
     maxLevel: 5
   },
   heavy_frame: {
@@ -384,7 +385,7 @@ export const PASSIVES: Record<PassiveId, PassiveDef> = {
     name: 'Ballast Core',
     pairsWith: 'grav_flail',
     accent: '#e08538',
-    shortStat: '+16 max HP, +1 armor',
+    shortStat: '+18 max HP, +1 armor',
     maxLevel: 5
   },
   corrosive_vat: {
@@ -400,7 +401,7 @@ export const PASSIVES: Record<PassiveId, PassiveDef> = {
     name: 'Optic Relay',
     pairsWith: 'mirror_beam',
     accent: '#f0bc42',
-    shortStat: '+14% beam width, +15% crit damage',
+    shortStat: '+14% beam width, +20% crit dmg, +4% crit',
     maxLevel: 5
   },
   blast_capacitor: {
@@ -408,7 +409,7 @@ export const PASSIVES: Record<PassiveId, PassiveDef> = {
     name: 'Detonator Coil',
     pairsWith: 'shatter_mine',
     accent: '#e0533c',
-    shortStat: '+18% blast radius and AoE damage',
+    shortStat: '+15% blast radius and AoE damage',
     maxLevel: 5
   }
 };
@@ -431,15 +432,39 @@ export function getEligibleEvolutions(player: PlayerState): WeaponId[] {
 export function generateUpgradeChoices(
   player: PlayerState,
   count = 3,
-  preferEvolution = false
+  preferEvolution = false,
+  vesselId?: VesselId
 ): UpgradeChoice[] {
   const pool: Array<{ choice: UpgradeChoice; weight: number }> = [];
+
+  const hasChillSource =
+    vesselId === 'glacier' ||
+    player.weapons.some((w) => w.id === 'frost_nova') ||
+    player.modules.includes('cryo_shatter');
+  const hasHazardSource =
+    vesselId === 'nova' ||
+    player.weapons.some(
+      (w) =>
+        w.id === 'acid_sprayer' ||
+        w.id === 'void_mortars' ||
+        w.id === 'pulse_lance' ||
+        w.id === 'grav_flail'
+    ) ||
+    player.modules.includes('exit_vortex');
+  const hasOrbitalSource = player.weapons.some(
+    (w) =>
+      w.id === 'halo_blades' ||
+      w.id === 'prism_drones' ||
+      w.id === 'rail_turret' ||
+      w.id === 'chrono_scythe' ||
+      w.id === 'grav_flail'
+  );
 
   const evoIds = getEligibleEvolutions(player);
   for (const wid of evoIds) {
     const def = WEAPONS[wid];
     pool.push({
-      weight: preferEvolution ? 120 : 22,
+      weight: preferEvolution ? 120 : 28,
       choice: {
         kind: 'evolution',
         id: `evo:${wid}`,
@@ -458,7 +483,7 @@ export function generateUpgradeChoices(
       const nextLv = owned.level + 1;
       const hasCatalyst = player.passives.some((p) => p.id === def.catalystPassive);
       pool.push({
-        weight: nextLv === def.maxLevel && hasCatalyst ? 10 : 6.5,
+        weight: nextLv === def.maxLevel && hasCatalyst ? 14.5 : 10.5,
         choice: {
           kind: 'weapon',
           id: `w:${owned.id}`,
@@ -481,7 +506,7 @@ export function generateUpgradeChoices(
       const def = WEAPONS[wid];
       const matchesPassive = player.passives.some((p) => p.id === def.catalystPassive);
       pool.push({
-        weight: matchesPassive ? 7.5 : 4.2,
+        weight: matchesPassive ? 9.5 : 4.2,
         choice: {
           kind: 'weapon',
           id: `w:${wid}`,
@@ -504,7 +529,7 @@ export function generateUpgradeChoices(
     const def = PASSIVES[owned.id];
     if (owned.level < def.maxLevel) {
       pool.push({
-        weight: 5,
+        weight: 7.5,
         choice: {
           kind: 'passive',
           id: `p:${owned.id}`,
@@ -525,8 +550,13 @@ export function generateUpgradeChoices(
       if (player.passives.some((p) => p.id === pid)) continue;
       const def = PASSIVES[pid];
       const matchesWeapon = player.weapons.some((w) => w.id === def.pairsWith);
+      // Avoid polluting random drafts with build-gated passives when the player has zero activators
+      if (!matchesWeapon) {
+        if (pid === 'cryo_core' && !hasChillSource) continue;
+        if (pid === 'corrosive_vat' && !hasHazardSource) continue;
+      }
       pool.push({
-        weight: matchesWeapon ? 8.5 : 3.5,
+        weight: matchesWeapon ? 12.5 : 3.5,
         choice: {
           kind: 'passive',
           id: `p:${pid}`,
@@ -546,7 +576,12 @@ export function generateUpgradeChoices(
   }
 
   // Wildcard Run Relics! Offered inside Relic Caches & milestone levels (4, 8, 12, 16)
-  const unownedRelics = RELIC_IDS.filter((rid) => !player.relics.includes(rid));
+  const unownedRelics = RELIC_IDS.filter((rid) => {
+    if (player.relics.includes(rid)) return false;
+    if (rid === 'frost_shatter_relic' && !hasChillSource) return false;
+    if (rid === 'orbital_overdrive' && !hasOrbitalSource) return false;
+    return true;
+  });
   if (
     unownedRelics.length > 0 &&
     (preferEvolution || player.level === 4 || player.level === 8 || player.level === 12 || player.level === 16)

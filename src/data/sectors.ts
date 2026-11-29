@@ -55,8 +55,8 @@ export const SECTORS: Record<SectorId, SectorDef> = {
     gridColor: 'rgba(229, 179, 76, 0.095)',
     gridStyle: 'radial',
     shardMult: 2.1,
-    difficultyMult: 1.78,
-    bossIntervalScale: 0.72,
+    difficultyMult: 1.62,
+    bossIntervalScale: 0.82,
     unlockCost: 480,
     unlockBossRequired: 3
   }

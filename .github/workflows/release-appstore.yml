@@ -11,13 +11,51 @@ on:
         description: 'Upload signed IPA to App Store Connect / TestFlight'
         type: boolean
         default: true
+      allow_test_ads:
+        description: 'Allow Google test AdMob IDs (internal TestFlight only — never submit to App Store Review)'
+        type: boolean
+        default: false
 
 jobs:
   release-appstore:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Validate AdMob production IDs
+        env:
+          ADMOB_IOS_APP_ID: ${{ secrets.ADMOB_IOS_APP_ID }}
+          ADMOB_REWARDED_UNIT_ID: ${{ secrets.ADMOB_REWARDED_UNIT_ID }}
+          UPLOAD_TO_TESTFLIGHT: ${{ inputs.upload_to_testflight }}
+          ALLOW_TEST_ADS: ${{ inputs.allow_test_ads }}
+        run: |
+          TEST_PUB_PREFIX="ca-app-pub-3940256099942544"
+          IS_TEST_OR_MISSING=false
+
+          if [ -z "$ADMOB_IOS_APP_ID" ] || [[ "$ADMOB_IOS_APP_ID" == "${TEST_PUB_PREFIX}"* ]]; then
+            IS_TEST_OR_MISSING=true
+          fi
+          if [ -z "$ADMOB_REWARDED_UNIT_ID" ] || [[ "$ADMOB_REWARDED_UNIT_ID" == "${TEST_PUB_PREFIX}"* ]]; then
+            IS_TEST_OR_MISSING=true
+          fi
+
+          if [ "$IS_TEST_OR_MISSING" = "true" ]; then
+            if [ "$UPLOAD_TO_TESTFLIGHT" = "true" ] && [ "$ALLOW_TEST_ADS" != "true" ]; then
+              echo "::error::Refusing to upload to App Store Connect with missing or Google test AdMob IDs (ca-app-pub-3940256099942544). Set ADMOB_IOS_APP_ID and ADMOB_REWARDED_UNIT_ID secrets, or explicitly enable allow_test_ads=true for internal TestFlight testing."
+              exit 1
+            fi
+            echo "::warning::Archiving with Google TEST AdMob IDs (do NOT submit this build to App Store Review)."
+          else
+            if [[ ! "$ADMOB_IOS_APP_ID" =~ ^ca-app-pub-[0-9]+~[0-9]+$ ]]; then
+              echo "::error::ADMOB_IOS_APP_ID does not match expected format ca-app-pub-XXXXXXXXXXXXXXXX~YYYYYYYYYY."
+              exit 1
+            fi
+            if [[ ! "$ADMOB_REWARDED_UNIT_ID" =~ ^ca-app-pub-[0-9]+/[0-9]+$ ]]; then
+              echo "::error::ADMOB_REWARDED_UNIT_ID does not match expected format ca-app-pub-XXXXXXXXXXXXXXXX/YYYYYYYYYY."
+              exit 1
+            fi
+          fi
 
       - name: Setup Node.js
         uses: actions/setup-node@v4

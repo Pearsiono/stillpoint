@@ -94,7 +94,7 @@ import {
   sectorBannerUrl,
   shipArtUrl
 } from './artIcons';
-import { formatTime, renderUpgradeDraftHtml } from './hud';
+import { DraftSlotContext, formatTime, renderUpgradeDraftHtml } from './hud';
 import { svgIcon } from './icons';
 
 type HubTab = 'armory' | 'hangar' | 'battle' | 'loadout' | 'trials';
@@ -118,6 +118,8 @@ export interface PauseBuildInfo {
   weapons: OwnedWeapon[];
   passives: OwnedPassive[];
   relics: RelicId[];
+  maxWeaponSlots: number;
+  maxPassiveSlots: number;
   damageMult: number;
   fireRateMult: number;
   critChance: number;
@@ -249,6 +251,7 @@ export class OverlayController {
       level?: number;
       rerolls?: number;
       isBossChest?: boolean;
+      draftSlots?: DraftSlotContext;
       stats?: RunStats;
       pauseBuild?: PauseBuildInfo;
     }
@@ -280,7 +283,8 @@ export class OverlayController {
         options?.choices ?? [],
         options?.level ?? 1,
         options?.rerolls ?? 0,
-        Boolean(options?.isBossChest)
+        Boolean(options?.isBossChest),
+        options?.draftSlots
       );
       return;
     }
@@ -1447,7 +1451,14 @@ export class OverlayController {
           </div>
           <div class="settings-foot">
             <span>STILLPOINT ${APP_VERSION_LABEL}</span>
-            <button class="text-link-btn" id="btn-open-privacy">Privacy</button>
+            <div style="display:flex;gap:14px;align-items:center">
+              ${
+                bridge.isPrivacyOptionsRequired()
+                  ? `<button class="text-link-btn" id="btn-settings-ad-privacy">Ad privacy</button>`
+                  : ''
+              }
+              <button class="text-link-btn" id="btn-open-privacy">Privacy</button>
+            </div>
           </div>
           <button class="ghost-btn" id="btn-close-settings">Done</button>
         </div>
@@ -1476,8 +1487,8 @@ export class OverlayController {
       {
         title: 'Weapons, Evolutions & Loadout',
         points: [
-          'Draft weapons, passives, and Relics as you level up. Raise a weapon to <strong>LV 5</strong> while holding its paired passive to forge an <strong>Evolved</strong> weapon.',
-          'Pause at any moment to inspect your active weapons, evolution pairs, relics, and live combat stats.',
+          'Every run holds up to <strong>4 Weapons</strong> (2 with Twin-Slot Rig) and <strong>4 Stats</strong>, plus unlimited <strong>Relics</strong>. Raise a weapon to <strong>LV 5</strong> while holding its paired stat to forge an <strong>Evolved</strong> weapon.',
+          'Pause at any moment to inspect your active weapons, evolution pairs, stats, relics, and live combat stats.',
           'Mix any <strong>Ship</strong>, <strong>Starting Weapon</strong>, and <strong>Core</strong> freely in the Hangar, tune a Pick-10 <strong>Loadout</strong>, and open cosmetic Crates in the <strong>Armory</strong>.'
         ]
       }
@@ -1561,16 +1572,26 @@ export class OverlayController {
   }
 
   private buildPrivacyModal(): string {
+    const showAdPrivacy = bridge.isPrivacyOptionsRequired();
     return `
       <div class="modal-backdrop" id="privacy-bg">
         <div class="modal-box scrollable">
           <div class="modal-head"><div class="modal-title">Privacy</div></div>
           <div class="manual-card">
             <div class="manual-points">
-              <div class="manual-point"><strong>Optional rewarded ads only.</strong> STILLPOINT never shows banner or forced ads. If you tap Watch ad for a Scanner Boost, Google AdMob serves a rewarded video. You can decline Apple's tracking prompt and still play and earn rewards.</div>
+              <div class="manual-point"><strong>Optional rewarded ads only.</strong> STILLPOINT never shows banner or forced ads. If you tap Watch ad for a Scanner Boost, Google AdMob serves a rewarded video. You can decline Apple's tracking prompt or update regional ad consent choices at any time and still play the full game.</div>
               <div class="manual-point"><strong>Local &amp; iCloud saves.</strong> Your progress is stored on your device. On App Store builds signed into iCloud, Apple iCloud Key-Value Storage keeps your save synced privately across your own devices.</div>
               <div class="manual-point"><strong>Game Center (optional).</strong> When signed into Apple Game Center, high scores and trial achievements sync directly with Apple's Game Center service.</div>
             </div>
+          </div>
+          ${
+            showAdPrivacy
+              ? `<button class="mini-action-btn" id="btn-ad-privacy" style="width:100%">Manage ad privacy choices</button>`
+              : ''
+          }
+          <div class="settings-action-row">
+            <a class="mini-action-btn" href="https://pearsiono.github.io/stillpoint/privacy.html" target="_blank" rel="noopener noreferrer">Full policy</a>
+            <a class="mini-action-btn" href="https://pearsiono.github.io/stillpoint/support.html" target="_blank" rel="noopener noreferrer">Support</a>
           </div>
           <button class="ghost-btn" id="btn-close-privacy">Close</button>
         </div>
@@ -2077,6 +2098,13 @@ export class OverlayController {
       bridge.haptic('light');
       this.renderHub(true);
     });
+
+    const openAdPrivacy = () => {
+      bridge.haptic('light');
+      bridge.openPrivacyOptions();
+    };
+    this.container.querySelector('#btn-settings-ad-privacy')?.addEventListener('click', openAdPrivacy);
+    this.container.querySelector('#btn-ad-privacy')?.addEventListener('click', openAdPrivacy);
 
     this.container.querySelector('#btn-close-privacy')?.addEventListener('click', () => {
       this.privacyOpen = false;
@@ -2663,9 +2691,10 @@ export class OverlayController {
     choices: UpgradeChoice[],
     level: number,
     rerolls: number,
-    isBossChest: boolean
+    isBossChest: boolean,
+    slots?: DraftSlotContext
   ): void {
-    this.container.innerHTML = renderUpgradeDraftHtml(choices, level, rerolls, isBossChest);
+    this.container.innerHTML = renderUpgradeDraftHtml(choices, level, rerolls, isBossChest, slots);
     this.container.querySelectorAll<HTMLButtonElement>('[data-choice]').forEach((btn) => {
       btn.addEventListener('click', () => this.actions.onSelectUpgrade(btn.dataset.choice!));
     });
@@ -2704,6 +2733,27 @@ export class OverlayController {
         })
         .join('');
 
+      const emptyWeaponRows = Array.from(
+        { length: Math.max(0, build.maxWeaponSlots - build.weapons.length) },
+        () => `
+          <div class="pause-weapon-row empty">
+            <span class="hud-slot empty-slot empty-weapon" style="width:28px;height:28px"></span>
+            <div class="pause-weapon-info">
+              <div class="pause-weapon-name" style="color:var(--muted)">Empty weapon slot</div>
+            </div>
+          </div>
+        `
+      ).join('');
+
+      const passiveSockets = Array.from({ length: build.maxPassiveSlots }, (_, i) => {
+        const p = build.passives[i];
+        if (p) {
+          const def = PASSIVES[p.id];
+          return `<span class="r-frame hud-slot passive-slot ${rarityForLevel(p.level, false)}" style="width:28px;height:28px" title="${def.name} LV ${p.level}">${artIconImg(p.id, 24)}<span class="slot-lv">${p.level}</span></span>`;
+        }
+        return '<span class="hud-slot empty-slot empty-passive" style="width:28px;height:28px" title="Empty stat slot"></span>';
+      }).join('');
+
       const relicRow =
         build.relics.length > 0
           ? `<div class="build-strip" style="padding:5px 0 0;border-bottom:none">
@@ -2728,7 +2778,10 @@ export class OverlayController {
             <div class="pause-stat-pill"><span>CRIT</span><strong>${Math.round(build.critChance * 100)}%</strong></div>
             <div class="pause-stat-pill"><span>GRAZE</span><strong>${build.grazes}</strong></div>
           </div>
-          <div class="pause-weapon-list">${weaponRows}</div>
+          <div class="pause-slot-caption"><span>WEAPONS</span><span>${build.weapons.length}/${build.maxWeaponSlots}</span></div>
+          <div class="pause-weapon-list">${weaponRows}${emptyWeaponRows}</div>
+          <div class="pause-slot-caption"><span>STATS</span><span>${build.passives.length}/${build.maxPassiveSlots}</span></div>
+          <div class="pause-passive-strip">${passiveSockets}</div>
           ${relicRow}
         </div>
       `;

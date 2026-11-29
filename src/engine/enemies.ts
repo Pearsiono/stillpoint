@@ -45,8 +45,10 @@ export function spawnEnemy(
 ): Enemy {
   const sector = SECTORS[ctx.sectorId];
   const bloodlustSpeed = ctx.player.pacts.includes('bloodlust') ? 1.22 : 1.0;
-  const ironcladMult = ctx.activeHeat.includes('ironclad') && (isElite || kind.startsWith('boss_')) ? 1.35 : 1.0;
-  const hpMult = difficultyScale * sector.difficultyMult * ironcladMult * 1.38 * (isElite ? 3.6 : 1);
+  const isBossKind = kind.startsWith('boss_');
+  const ironcladMult = ctx.activeHeat.includes('ironclad') && (isElite || isBossKind) ? 1.35 : 1.0;
+  const pactSurgeHp = ctx.activeHeat.includes('cursed_void') && !isBossKind ? 1.15 : 1.0;
+  const hpMult = difficultyScale * sector.difficultyMult * ironcladMult * pactSurgeHp * 1.38 * (isElite ? 3.6 : 1);
 
   let radius = 13;
   let hp = 26;
@@ -182,7 +184,7 @@ export function spawnEnemy(
     case 'boss_weaver':
       isBoss = true;
       radius = 34;
-      hp = 4900 * difficultyScale * sector.difficultyMult * ironcladMult;
+      hp = 5200 * difficultyScale * sector.difficultyMult * ironcladMult;
       speed = 74;
       xpValue = 105;
       scoreValue = 2500;
@@ -192,7 +194,7 @@ export function spawnEnemy(
     case 'boss_seraph':
       isBoss = true;
       radius = 36;
-      hp = 9800 * difficultyScale * sector.difficultyMult * ironcladMult;
+      hp = 10800 * difficultyScale * sector.difficultyMult * ironcladMult;
       speed = 88;
       xpValue = 155;
       scoreValue = 4500;
@@ -202,7 +204,7 @@ export function spawnEnemy(
     case 'boss_archon':
       isBoss = true;
       radius = 40;
-      hp = 17000 * difficultyScale * sector.difficultyMult * ironcladMult;
+      hp = 18500 * difficultyScale * sector.difficultyMult * ironcladMult;
       speed = 82;
       xpValue = 240;
       scoreValue = 9000;
@@ -220,6 +222,10 @@ export function spawnEnemy(
       bossName = 'Void Leviathan';
       segments = Array.from({ length: 8 }, (_, idx) => ({ x, y: y - idx * 24 }));
       break;
+  }
+
+  if (!isBoss && ctx.activeHeat.includes('swarm')) {
+    xpValue = Math.max(1, Math.round(xpValue * 0.85));
   }
 
   const enemy: Enemy = {
@@ -264,10 +270,10 @@ export function fireEnemyBullet(
   if (ctx.enemyBullets.length >= 520) {
     ctx.enemyBullets.shift();
   }
-  const pactFast = ctx.player.pacts.includes('bullet_magnet') ? 1.25 : 1.0;
-  const heatFast = ctx.activeHeat.includes('hyper_fire') ? 1.25 : 1.0;
+  const pactFast = ctx.player.pacts.includes('bullet_magnet') ? 1.22 : 1.0;
+  const heatFast = ctx.activeHeat.includes('hyper_fire') ? 1.22 : 1.0;
   const curseStacks = ctx.player.curses.filter((c) => c === 'fast_hostiles').length;
-  const curseFast = Math.pow(1.18, curseStacks);
+  const curseFast = Math.pow(1.14, curseStacks);
   const spd = speed * 1.12 * pactFast * heatFast * curseFast;
   const isHeavy = kind === 'heavy_orb';
   ctx.enemyBullets.push({
@@ -303,7 +309,7 @@ export function updateWaveDirector(
   if (ctx.enclosure.active || ctx.enclosure.warningTimer > 0) return;
 
   const t = ctx.elapsed;
-  const swarmHeat = (ctx.activeHeat.includes('swarm') ? 1.4 : 1.0) * (ctx.player.pacts.includes('colossus') ? 1.2 : 1.0);
+  const swarmHeat = (ctx.activeHeat.includes('swarm') ? 1.4 : 1.0) * (ctx.player.pacts.includes('colossus') ? 1.25 : 1.0);
   const greedEliteRate = ctx.player.pacts.includes('greed') ? 1.35 : 1.0;
   const diffScale = 1 + t / 66 + (ctx.endlessMode ? Math.max(0.5, (t - 240) / 64) : 0);
   const maxEnemies = Math.min(112, Math.round((24 + Math.floor(t * 0.26)) * swarmHeat));
@@ -398,8 +404,14 @@ export function updateWaveDirector(
 
 function pickWaveEnemy(t: number, isElite: boolean, sectorId: SectorId): EnemyKind {
   if (t < 24) {
-    if (sectorId === 'singularity') return Math.random() < 0.5 ? 'reflector' : 'ring_caster';
     const r = Math.random();
+    if (sectorId === 'singularity') {
+      if (r < 0.4) return 'swarmer';
+      if (r < 0.55) return 'dart';
+      if (r < 0.7) return 'turret';
+      if (r < 0.85) return 'reflector';
+      return 'ring_caster';
+    }
     if (r < 0.52) return 'swarmer';
     if (r < 0.8) return 'turret';
     return 'dart';
@@ -450,6 +462,9 @@ export function updateEnemies(ctx: EnemyWorldContext, dtWorld: number): void {
     }
     if (e.corrodeTimer && e.corrodeTimer > 0) {
       e.corrodeTimer = Math.max(0, e.corrodeTimer - dtWorld);
+    }
+    if (e.burnTimer && e.burnTimer > 0) {
+      e.burnTimer = Math.max(0, e.burnTimer - dtWorld);
     }
     if (e.primedTimer && e.primedTimer > 0) {
       e.primedTimer = Math.max(0, e.primedTimer - dtWorld);

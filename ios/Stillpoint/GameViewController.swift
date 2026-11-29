@@ -1,7 +1,9 @@
 import AppTrackingTransparency
+import AVFoundation
 import GameKit
 import GoogleMobileAds
 import UIKit
+import UserMessagingPlatform
 import WebKit
 
 private final class StillpointSchemeHandler: NSObject, WKURLSchemeHandler {
@@ -79,7 +81,7 @@ private final class StillpointSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 }
 
-final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavigationDelegate, GKGameCenterControllerDelegate, FullScreenContentDelegate {
+final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate, GKGameCenterControllerDelegate, FullScreenContentDelegate {
     private var webView: WKWebView!
     private let lightImpact = UIImpactFeedbackGenerator(style: .light)
     private let mediumImpact = UIImpactFeedbackGenerator(style: .medium)
@@ -88,6 +90,7 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
     private let nativeSaveKey = "stillpoint_save_v1"
 
     private var adsBootStarted = false
+    private var adsSdkStarted = false
     private var rewardedAd: RewardedAd?
     private var isLoadingAd = false
     private var pendingRewardEarned = false
@@ -143,6 +146,7 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
         let wv = WKWebView(frame: view.bounds, configuration: config)
         wv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         wv.navigationDelegate = self
+        wv.uiDelegate = self
         wv.isOpaque = false
         wv.backgroundColor = view.backgroundColor
         wv.scrollView.backgroundColor = view.backgroundColor
@@ -182,28 +186,115 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
     func onAppBecameActive() {
         guard appStoreServicesEnabled else { return }
         if adsBootStarted {
-            if rewardedAd == nil && !isLoadingAd && !isPresentingAd {
+            if adsSdkStarted && ConsentInformation.shared.canRequestAds && rewardedAd == nil && !isLoadingAd && !isPresentingAd {
                 loadRewardedAd()
             }
             return
         }
         adsBootStarted = true
-        // Apple Guideline 5.1.2: request ATT only after app is active & rendered
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
+        scheduleConsentAndAdsBoot(delay: 1.0)
+    }
+
+    private func scheduleConsentAndAdsBoot(delay: TimeInterval) {
+        // Gather Google UMP GDPR/regional consent + Apple ATT only once active and no other modal is presented
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self = self else { return }
-            if ATTrackingManager.trackingAuthorizationStatus == .notDetermined {
-                ATTrackingManager.requestTrackingAuthorization { _ in
-                    DispatchQueue.main.async {
-                        self.startAdsSdk()
-                    }
+            if UIApplication.shared.applicationState != .active || self.presentedViewController != nil {
+                self.scheduleConsentAndAdsBoot(delay: 1.5)
+                return
+            }
+            self.gatherConsentAndStartAds()
+        }
+    }
+
+    private func gatherConsentAndStartAds() {
+        let parameters = RequestParameters()
+        ConsentInformation.shared.requestConsentInfoUpdate(with: parameters) { [weak self] _ in
+            guard let self = self else { return }
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                var waits = 0
+                while (UIApplication.shared.applicationState != .active || self.presentedViewController != nil) && waits < 30 {
+                    waits += 1
+                    try? await Task.sleep(nanoseconds: 500_000_000)
                 }
-            } else {
-                self.startAdsSdk()
+                do {
+                    try await ConsentForm.loadAndPresentIfRequired(from: self)
+                } catch {
+                    // Non-fatal: continue with existing consent state if offline or form unavailable
+                }
+                self.notifyPrivacyOptionsRequired(
+                    ConsentInformation.shared.privacyOptionsRequirementStatus == .required
+                )
+                self.requestAttThenStartAds()
             }
         }
     }
 
+    private func requestAttThenStartAds() {
+        let proceed = { [weak self] in
+            guard let self = self else { return }
+            if ConsentInformation.shared.canRequestAds {
+                self.startAdsSdk()
+            }
+        }
+        if ATTrackingManager.trackingAuthorizationStatus == .notDetermined {
+            ATTrackingManager.requestTrackingAuthorization { _ in
+                DispatchQueue.main.async {
+                    proceed()
+                }
+            }
+        } else {
+            proceed()
+        }
+    }
+
+    private func presentPrivacyOptionsForm() {
+        guard appStoreServicesEnabled, presentedViewController == nil else { return }
+        Task { @MainActor [weak self] in
+            guard let self = self else { return }
+            do {
+                try await ConsentForm.presentPrivacyOptionsForm(from: self)
+            } catch {
+                // Ignore if form unavailable
+            }
+            self.notifyPrivacyOptionsRequired(
+                ConsentInformation.shared.privacyOptionsRequirementStatus == .required
+            )
+            if ConsentInformation.shared.canRequestAds {
+                self.startAdsSdk()
+            } else {
+                self.rewardedAd = nil
+                self.notifyAdReady(false)
+            }
+        }
+    }
+
+    private func notifyPrivacyOptionsRequired(_ required: Bool) {
+        DispatchQueue.main.async { [weak self] in
+            let flag = required ? "true" : "false"
+            let js = "window.__STILLPOINT_PRIVACY_OPTIONS__ = \(flag); window.__stillpointOnPrivacyOptionsChange && window.__stillpointOnPrivacyOptionsChange(\(flag));"
+            self?.webView?.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
+
+    private func restoreAmbientAudioSession() {
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
+            try session.setActive(true)
+        } catch {
+            // Non-fatal fallback
+        }
+    }
+
     private func startAdsSdk() {
+        guard ConsentInformation.shared.canRequestAds else { return }
+        if adsSdkStarted {
+            loadRewardedAd()
+            return
+        }
+        adsSdkStarted = true
         MobileAds.shared.start { [weak self] _ in
             DispatchQueue.main.async {
                 self?.loadRewardedAd()
@@ -212,7 +303,7 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
     }
 
     private func loadRewardedAd() {
-        guard appStoreServicesEnabled, !isLoadingAd, rewardedAd == nil else { return }
+        guard appStoreServicesEnabled, ConsentInformation.shared.canRequestAds, !isLoadingAd, rewardedAd == nil else { return }
         isLoadingAd = true
         let unitId = rewardedAdUnitId
         Task { [weak self] in
@@ -244,6 +335,13 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
             deliverAdResult(ok: false, rewarded: false, reason: "Ads disabled")
             return
         }
+        guard ConsentInformation.shared.canRequestAds else {
+            let reason = ConsentInformation.shared.privacyOptionsRequirementStatus == .required
+                ? "Update Ad privacy in Settings to enable optional ads."
+                : "Ads unavailable right now."
+            deliverAdResult(ok: false, rewarded: false, reason: reason)
+            return
+        }
         guard presentedViewController == nil else {
             deliverAdResult(ok: false, rewarded: false, reason: "Close current overlay first")
             return
@@ -267,6 +365,7 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
         isPresentingAd = false
         rewardedAd = nil
         notifyAdReady(false)
+        restoreAmbientAudioSession()
         notifyLifecycle("audio_ended")
         deliverAdResult(ok: true, rewarded: earned, reason: earned ? nil : "dismissed")
         loadRewardedAd()
@@ -277,6 +376,7 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
         isPresentingAd = false
         rewardedAd = nil
         notifyAdReady(false)
+        restoreAmbientAudioSession()
         notifyLifecycle("audio_ended")
         deliverAdResult(ok: false, rewarded: false, reason: "Ad could not load")
         loadRewardedAd()
@@ -317,6 +417,7 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
         let gcReady = appStoreServicesEnabled && GKLocalPlayer.local.isAuthenticated
         let adsNative = appStoreServicesEnabled
         let adReady = rewardedAd != nil
+        let privacyOpts = appStoreServicesEnabled && ConsentInformation.shared.privacyOptionsRequirementStatus == .required
         let bootstrapSource = """
         window.__STILLPOINT_NATIVE__ = true;
         window.__STILLPOINT_NATIVE_SAVE__ = \(escapeJSString(savedJson));
@@ -324,6 +425,7 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
         window.__STILLPOINT_GC_READY__ = \(gcReady ? "true" : "false");
         window.__STILLPOINT_ADS_NATIVE__ = \(adsNative ? "true" : "false");
         window.__STILLPOINT_AD_READY__ = \(adReady ? "true" : "false");
+        window.__STILLPOINT_PRIVACY_OPTIONS__ = \(privacyOpts ? "true" : "false");
         """
         controller.addUserScript(WKUserScript(
             source: bootstrapSource,
@@ -419,12 +521,18 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
 
         if message.name == "ads",
            let dict = message.body as? [String: Any],
-           let action = dict["action"] as? String,
-           action == "showRewarded" {
-            DispatchQueue.main.async { [weak self] in
-                self?.presentRewardedAd()
+           let action = dict["action"] as? String {
+            if action == "showRewarded" {
+                DispatchQueue.main.async { [weak self] in
+                    self?.presentRewardedAd()
+                }
+                return
+            } else if action == "showPrivacyOptions" {
+                DispatchQueue.main.async { [weak self] in
+                    self?.presentPrivacyOptionsForm()
+                }
+                return
             }
-            return
         }
 
         if message.name == "gameCenter",
@@ -457,6 +565,37 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
 
     func gameCenterViewControllerDidFinish(_ gameCenterViewController: GKGameCenterViewController) {
         gameCenterViewController.dismiss(animated: true)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+        guard let url = navigationAction.request.url else {
+            decisionHandler(.cancel)
+            return
+        }
+        if url.scheme == "stillpoint" || url.scheme == "about" {
+            decisionHandler(.allow)
+            return
+        }
+        if url.scheme == "https" || url.scheme == "http" {
+            UIApplication.shared.open(url, options: [:], completionHandler: nil)
+        }
+        decisionHandler(.cancel)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        if let url = navigationAction.request.url, url.scheme == "https" || url.scheme == "http" {
+            UIApplication.shared.open(url, options: [:], completionHandler: nil)
+        }
+        return nil
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

@@ -7,16 +7,16 @@ export const VESSELS: Record<VesselId, VesselDef> = {
     starterWeapon: 'pulse_lance',
     unlockCost: 0,
     stats: {
-      maxHp: 100,
+      maxHp: 104,
       moveSpeed: 224,
-      maxCharge: 104,
+      maxCharge: 106,
       chargeRateMult: 1.04,
       coreAreaMult: 1.04,
       grazeRadius: 52,
       armor: 0,
-      shield: 8
+      shield: 12
     },
-    perkShort: '+10% fire rate and +10% crit chance'
+    perkShort: '+8% fire rate and +8% crit chance'
   },
   aegis: {
     id: 'aegis',
@@ -24,16 +24,16 @@ export const VESSELS: Record<VesselId, VesselDef> = {
     starterWeapon: 'halo_blades',
     unlockCost: 120,
     stats: {
-      maxHp: 136,
-      moveSpeed: 204,
+      maxHp: 132,
+      moveSpeed: 206,
       maxCharge: 112,
       chargeRateMult: 0.98,
-      coreAreaMult: 1.32,
+      coreAreaMult: 1.28,
       grazeRadius: 48,
       armor: 2,
-      shield: 22
+      shield: 26
     },
-    perkShort: '+32% core area; grazing and Core triggers restore shield'
+    perkShort: '+28% core area; grazing and Core triggers restore shield'
   },
   reaper: {
     id: 'reaper',
@@ -41,16 +41,16 @@ export const VESSELS: Record<VesselId, VesselDef> = {
     starterWeapon: 'chrono_scythe',
     unlockCost: 150,
     stats: {
-      maxHp: 96,
+      maxHp: 100,
       moveSpeed: 234,
       maxCharge: 108,
       chargeRateMult: 1.04,
       coreAreaMult: 1.04,
       grazeRadius: 56,
       armor: 0,
-      shield: 8
+      shield: 10
     },
-    perkShort: 'Kills during slow-mo refund +5.5 focus'
+    perkShort: 'Slow-mo kills (+4.5) and boss/elite hits (+2.5) refund focus'
   },
   prism: {
     id: 'prism',
@@ -58,7 +58,7 @@ export const VESSELS: Record<VesselId, VesselDef> = {
     starterWeapon: 'ricochet_shard',
     unlockCost: 175,
     stats: {
-      maxHp: 96,
+      maxHp: 98,
       moveSpeed: 232,
       maxCharge: 108,
       chargeRateMult: 1.08,
@@ -67,7 +67,7 @@ export const VESSELS: Record<VesselId, VesselDef> = {
       armor: 0,
       shield: 12
     },
-    perkShort: '+1 pierce on shots; +14% weapon area and +25% crit damage'
+    perkShort: '+1 pierce on shots; +12% weapon area and +20% crit damage'
   },
   phantom: {
     id: 'phantom',
@@ -75,16 +75,16 @@ export const VESSELS: Record<VesselId, VesselDef> = {
     starterWeapon: 'phase_daggers',
     unlockCost: 200,
     stats: {
-      maxHp: 90,
+      maxHp: 96,
       moveSpeed: 246,
-      maxCharge: 110,
-      chargeRateMult: 1.24,
+      maxCharge: 112,
+      chargeRateMult: 1.22,
       coreAreaMult: 1.06,
       grazeRadius: 70,
       armor: 0,
       shield: 0
     },
-    perkShort: 'Wider graze halo, faster focus charge, and -25% core cooldown'
+    perkShort: 'Wider graze halo, faster focus charge, and -22% core cooldown'
   },
   volt: {
     id: 'volt',
@@ -92,16 +92,16 @@ export const VESSELS: Record<VesselId, VesselDef> = {
     starterWeapon: 'arc_tether',
     unlockCost: 230,
     stats: {
-      maxHp: 98,
+      maxHp: 102,
       moveSpeed: 230,
       maxCharge: 108,
       chargeRateMult: 1.1,
       coreAreaMult: 1.1,
       grazeRadius: 54,
       armor: 0,
-      shield: 10
+      shield: 12
     },
-    perkShort: 'Core triggers arc lightning to 4 nearby foes'
+    perkShort: 'Core triggers arc scaling lightning to 4 foes (double vs bosses)'
   },
   pyre: {
     id: 'pyre',
@@ -109,16 +109,16 @@ export const VESSELS: Record<VesselId, VesselDef> = {
     starterWeapon: 'nova_pulse',
     unlockCost: 260,
     stats: {
-      maxHp: 128,
-      moveSpeed: 208,
+      maxHp: 126,
+      moveSpeed: 210,
       maxCharge: 112,
       chargeRateMult: 1.02,
       coreAreaMult: 1.22,
       grazeRadius: 48,
       armor: 2,
-      shield: 12
+      shield: 14
     },
-    perkShort: 'Taking damage or exiting slow-mo ignites a thermal ring'
+    perkShort: 'Taking hits or exiting slow-mo ignites a scorching thermal ring (+15% dmg taken)'
   },
   bastion: {
     id: 'bastion',
@@ -126,16 +126,16 @@ export const VESSELS: Record<VesselId, VesselDef> = {
     starterWeapon: 'rail_turret',
     unlockCost: 290,
     stats: {
-      maxHp: 142,
-      moveSpeed: 202,
+      maxHp: 136,
+      moveSpeed: 204,
       maxCharge: 116,
       chargeRateMult: 0.98,
       coreAreaMult: 1.16,
       grazeRadius: 46,
-      armor: 3,
-      shield: 18
+      armor: 2,
+      shield: 20
     },
-    perkShort: '+28% fire rate and 25% damage reduction during slow-mo'
+    perkShort: '+20% fire rate and 20% damage reduction during slow-mo'
   },
   nova: {
     id: 'nova',
@@ -144,15 +144,15 @@ export const VESSELS: Record<VesselId, VesselDef> = {
     unlockCost: 320,
     stats: {
       maxHp: 118,
-      moveSpeed: 212,
+      moveSpeed: 214,
       maxCharge: 120,
       chargeRateMult: 1.0,
       coreAreaMult: 1.18,
       grazeRadius: 50,
       armor: 1,
-      shield: 12
+      shield: 14
     },
-    perkShort: 'Slow-mo opens a pulling gravity rift'
+    perkShort: 'Core triggers open a scaling pulling gravity rift'
   },
   glacier: {
     id: 'glacier',
@@ -160,7 +160,7 @@ export const VESSELS: Record<VesselId, VesselDef> = {
     starterWeapon: 'frost_nova',
     unlockCost: 350,
     stats: {
-      maxHp: 108,
+      maxHp: 110,
       moveSpeed: 222,
       maxCharge: 116,
       chargeRateMult: 1.06,
@@ -169,7 +169,7 @@ export const VESSELS: Record<VesselId, VesselDef> = {
       armor: 1,
       shield: 16
     },
-    perkShort: 'Chills nearby foes; chilled kills burst into ice spikes'
+    perkShort: 'Chills nearby foes; chilled kills burst into scaling ice spikes'
   },
   seraph: {
     id: 'seraph',
@@ -177,16 +177,16 @@ export const VESSELS: Record<VesselId, VesselDef> = {
     starterWeapon: 'prism_drones',
     unlockCost: 390,
     stats: {
-      maxHp: 96,
+      maxHp: 98,
       moveSpeed: 218,
       maxCharge: 114,
       chargeRateMult: 1.04,
       coreAreaMult: 1.06,
       grazeRadius: 50,
       armor: 0,
-      shield: 28
+      shield: 30
     },
-    perkShort: '+1 extra projectile and heavy recharging shield'
+    perkShort: '+1 extra projectile on all weapons and fast-recharging heavy shield'
   },
   valkyrie: {
     id: 'valkyrie',
@@ -194,7 +194,7 @@ export const VESSELS: Record<VesselId, VesselDef> = {
     starterWeapon: 'swarm_missiles',
     unlockCost: 420,
     stats: {
-      maxHp: 104,
+      maxHp: 106,
       moveSpeed: 226,
       maxCharge: 116,
       chargeRateMult: 1.08,
@@ -203,7 +203,7 @@ export const VESSELS: Record<VesselId, VesselDef> = {
       armor: 1,
       shield: 14
     },
-    perkShort: 'Missile salvo every 5 grazes and +16% damage to elites and bosses'
+    perkShort: 'Scaling missile salvo every 5 grazes and +14% damage to elites and bosses'
   }
 };
 

@@ -494,6 +494,19 @@ export interface MeteorStrike {
   maxTimer: number;
 }
 
+export interface PrismDroneState {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  aimAngle: number;
+  muzzleFlash: number;
+  phase: number;
+  evolved: boolean;
+  targetId?: number;
+  trail: Array<{ x: number; y: number }>;
+}
+
 export interface PlayerState {
   x: number;
   y: number;
@@ -505,6 +518,7 @@ export interface PlayerState {
   shield: number;
   maxShield: number;
   shieldRegenTimer: number;
+  shieldHitDelay: number;
   invulnTimer: number;
   contactInvulnTimer: number;
   hitSfxCooldown: number;
@@ -580,10 +594,22 @@ export interface PlayerState {
   echoSalvoCounter: number;
   haloOrbitAngle: number;
   droneOrbitAngle: number;
+  prismDrones: PrismDroneState[];
   // Reactor Stall lockout after greedily draining Focus all the way to 0%
   stallTimer: number;
   stallMaxTimer: number;
   coldStartReady: boolean;
+  coldStartCooldown: number;
+  snapFocusReady: boolean;
+  snapFocusCooldown: number;
+  frostShatterCooldown: number;
+  novaExitCooldown: number;
+  pyreExitCooldown: number;
+  ghostStepCooldown: number;
+  reaperBossFocusCooldown: number;
+  bloodBossHitCounter: number;
+  scrapHasteTimer: number;
+  capacitorCooldown: number;
   coreActiveThisHold: boolean;
 }
 
@@ -631,6 +657,7 @@ export interface Enemy {
   hitFlash: number;
   chillTimer?: number;
   corrodeTimer?: number;
+  burnTimer?: number;
   primedTimer?: number;
   catalystMark?: number;
   stunTimer?: number;

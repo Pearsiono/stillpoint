@@ -25,11 +25,13 @@ declare global {
     __STILLPOINT_GC_READY__?: boolean;
     __STILLPOINT_ADS_NATIVE__?: boolean;
     __STILLPOINT_AD_READY__?: boolean;
+    __STILLPOINT_PRIVACY_OPTIONS__?: boolean;
     __stillpointOnAppLifecycle?: (ev: AppLifecycleEvent) => void;
     __stillpointOnCloudSave?: (json: string) => void;
     __stillpointOnGameCenterReady?: (ready: boolean) => void;
     __stillpointOnAdReady?: (ready: boolean) => void;
     __stillpointOnAdResult?: (res: RewardedAdResult) => void;
+    __stillpointOnPrivacyOptionsChange?: (required: boolean) => void;
   }
 }
 
@@ -46,16 +48,19 @@ class NativeBridge {
   private lastLightAt = 0;
   private gcReady = false;
   private adReady = false;
+  private privacyOptionsRequired = false;
   private pendingAdResolve: ((res: RewardedAdResult) => void) | null = null;
   private lifecycleListeners = new Set<(ev: AppLifecycleEvent) => void>();
   private cloudSaveListeners = new Set<(json: string) => void>();
   private gcListeners = new Set<(ready: boolean) => void>();
   private adListeners = new Set<(ready: boolean) => void>();
+  private privacyListeners = new Set<(required: boolean) => void>();
 
   constructor() {
     if (typeof window !== 'undefined') {
       this.gcReady = Boolean(window.__STILLPOINT_GC_READY__);
       this.adReady = Boolean(window.__STILLPOINT_AD_READY__);
+      this.privacyOptionsRequired = Boolean(window.__STILLPOINT_PRIVACY_OPTIONS__);
       window.__stillpointOnAppLifecycle = (ev: AppLifecycleEvent) => {
         for (const fn of this.lifecycleListeners) fn(ev);
       };
@@ -74,6 +79,10 @@ class NativeBridge {
         const resolve = this.pendingAdResolve;
         this.pendingAdResolve = null;
         resolve?.(res);
+      };
+      window.__stillpointOnPrivacyOptionsChange = (required: boolean) => {
+        this.privacyOptionsRequired = Boolean(required);
+        for (const fn of this.privacyListeners) fn(this.privacyOptionsRequired);
       };
     }
   }
@@ -223,6 +232,27 @@ class NativeBridge {
   onAdReadyChange(fn: (ready: boolean) => void): () => void {
     this.adListeners.add(fn);
     return () => this.adListeners.delete(fn);
+  }
+
+  isPrivacyOptionsRequired(): boolean {
+    return (
+      this.isNativeAdsEnabled() &&
+      (this.privacyOptionsRequired || Boolean(window.__STILLPOINT_PRIVACY_OPTIONS__))
+    );
+  }
+
+  onPrivacyOptionsChange(fn: (required: boolean) => void): () => void {
+    this.privacyListeners.add(fn);
+    return () => this.privacyListeners.delete(fn);
+  }
+
+  openPrivacyOptions(): void {
+    if (!this.isNativeAdsEnabled()) return;
+    try {
+      window.webkit?.messageHandlers?.ads?.postMessage({ action: 'showPrivacyOptions' });
+    } catch {
+      // Ignore outside native iOS App Store builds
+    }
   }
 
   requestRewardedAd(): Promise<RewardedAdResult> {

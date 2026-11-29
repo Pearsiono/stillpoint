@@ -1,7 +1,15 @@
 import { HudSnapshot } from '../engine/game';
-import { UpgradeChoice } from '../types';
+import { OwnedPassive, OwnedWeapon, RelicId, UpgradeChoice } from '../types';
 import { artIconImg, rarityForLevel, relicBadgeSvg, relicGenericSvg } from './artIcons';
 import { svgIcon } from './icons';
+
+export interface DraftSlotContext {
+  weapons: OwnedWeapon[];
+  passives: OwnedPassive[];
+  relics: RelicId[];
+  maxWeaponSlots: number;
+  maxPassiveSlots: number;
+}
 
 export function formatTime(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
@@ -15,7 +23,8 @@ export class HudView {
   private xpFill: HTMLDivElement;
   private focusFill: HTMLDivElement;
   private lvTag: HTMLSpanElement;
-  private slotsWrap: HTMLDivElement;
+  private weaponSlotsWrap: HTMLDivElement;
+  private passiveSlotsWrap: HTMLDivElement;
   private timerEl: HTMLDivElement;
   private scoreEl: HTMLDivElement;
   private bossArea: HTMLDivElement;
@@ -34,14 +43,21 @@ export class HudView {
       <div>
         <div class="hud-top">
           <div class="hud-left">
-            <div class="bar-stack">
+            <div class="hud-lv-focus-row">
+              <span class="lv-tag" id="hud-lv">LV 1</span>
               <div class="focus-bar">
                 <div class="focus-fill" id="hud-focus" style="width:100%"></div>
               </div>
             </div>
-            <div class="hud-meta-line">
-              <span class="lv-tag" id="hud-lv">LV 1</span>
-              <div class="hud-meta-line" id="hud-slots"></div>
+            <div class="hud-loadout-rack">
+              <div class="hud-meta-line">
+                <span class="hud-rack-tag wpn">WPN</span>
+                <div class="hud-slot-row" id="hud-weapon-slots"></div>
+              </div>
+              <div class="hud-meta-line">
+                <span class="hud-rack-tag stat">STAT</span>
+                <div class="hud-slot-row" id="hud-passive-slots"></div>
+              </div>
             </div>
           </div>
 
@@ -69,7 +85,8 @@ export class HudView {
     this.xpFill = this.root.querySelector('#hud-xp')!;
     this.focusFill = this.root.querySelector('#hud-focus')!;
     this.lvTag = this.root.querySelector('#hud-lv')!;
-    this.slotsWrap = this.root.querySelector('#hud-slots')!;
+    this.weaponSlotsWrap = this.root.querySelector('#hud-weapon-slots')!;
+    this.passiveSlotsWrap = this.root.querySelector('#hud-passive-slots')!;
     this.timerEl = this.root.querySelector('#hud-timer')!;
     this.scoreEl = this.root.querySelector('#hud-score')!;
     this.bossArea = this.root.querySelector('#hud-boss')!;
@@ -119,6 +136,7 @@ export class HudView {
     }
 
     const loadoutKey =
+      `${h.maxWeaponSlots}/${h.maxPassiveSlots}|` +
       h.weapons.map((w) => `${w.id}${w.level}${w.evolved ? 'E' : ''}`).join(',') +
       '|' +
       h.passives.map((p) => `${p.id}${p.level}`).join(',') +
@@ -126,24 +144,37 @@ export class HudView {
       h.relics.join(',');
     if (loadoutKey !== this.lastLoadoutKey) {
       this.lastLoadoutKey = loadoutKey;
-      const wHtml = h.weapons
-        .map((w) => {
+      const wSlots: string[] = [];
+      for (let i = 0; i < h.maxWeaponSlots; i++) {
+        const w = h.weapons[i];
+        if (w) {
           const tier = rarityForLevel(w.level, w.evolved);
-          return `<span class="r-frame hud-slot ${tier}">${artIconImg(w.id, 18)}<span class="slot-lv">${w.evolved ? '★' : w.level}</span></span>`;
-        })
-        .join('');
-      const pHtml = h.passives
-        .map((p) => {
+          wSlots.push(
+            `<span class="r-frame hud-slot ${tier}">${artIconImg(w.id, 17)}<span class="slot-lv">${w.evolved ? '★' : w.level}</span></span>`
+          );
+        } else {
+          wSlots.push('<span class="hud-slot empty-slot empty-weapon" aria-label="Empty weapon slot"></span>');
+        }
+      }
+
+      const pSlots: string[] = [];
+      for (let i = 0; i < h.maxPassiveSlots; i++) {
+        const p = h.passives[i];
+        if (p) {
           const tier = rarityForLevel(p.level, false);
-          return `<span class="r-frame hud-slot passive-slot ${tier}">${artIconImg(p.id, 22)}<span class="slot-lv">${p.level}</span></span>`;
-        })
-        .join('');
-      const sep1 = wHtml && pHtml ? '<span class="hud-slot-sep"></span>' : '';
+          pSlots.push(
+            `<span class="r-frame hud-slot passive-slot ${tier}">${artIconImg(p.id, 21)}<span class="slot-lv">${p.level}</span></span>`
+          );
+        } else {
+          pSlots.push('<span class="hud-slot empty-slot empty-passive" aria-label="Empty stat slot"></span>');
+        }
+      }
       const rHtml =
         h.relics.length > 0
-          ? `<span class="r-frame hud-slot relic-slot gold">${relicGenericSvg(21)}<span class="slot-lv">${h.relics.length}</span></span>`
+          ? `<span class="hud-slot-sep"></span><span class="r-frame hud-slot relic-slot gold">${relicGenericSvg(20)}<span class="slot-lv">${h.relics.length}</span></span>`
           : '';
-      this.slotsWrap.innerHTML = wHtml + sep1 + pHtml + rHtml;
+      this.weaponSlotsWrap.innerHTML = wSlots.join('');
+      this.passiveSlotsWrap.innerHTML = pSlots.join('') + rHtml;
     }
 
     const bossKey = h.boss
@@ -183,8 +214,42 @@ export function renderUpgradeDraftHtml(
   choices: UpgradeChoice[],
   level: number,
   rerolls: number,
-  isBossChest: boolean
+  isBossChest: boolean,
+  slots?: DraftSlotContext
 ): string {
+  const slotsBarHtml = slots
+    ? (() => {
+        const wSockets = Array.from({ length: slots.maxWeaponSlots }, (_, i) => {
+          const w = slots.weapons[i];
+          if (w) {
+            const tier = rarityForLevel(w.level, w.evolved);
+            return `<span class="r-frame draft-mini-slot ${tier}">${artIconImg(w.id, 16)}<span class="slot-lv">${w.evolved ? '★' : w.level}</span></span>`;
+          }
+          return '<span class="draft-mini-slot empty-slot empty-weapon"></span>';
+        }).join('');
+        const pSockets = Array.from({ length: slots.maxPassiveSlots }, (_, i) => {
+          const p = slots.passives[i];
+          if (p) {
+            const tier = rarityForLevel(p.level, false);
+            return `<span class="r-frame draft-mini-slot passive-slot ${tier}">${artIconImg(p.id, 20)}<span class="slot-lv">${p.level}</span></span>`;
+          }
+          return '<span class="draft-mini-slot empty-slot empty-passive"></span>';
+        }).join('');
+        return `
+          <div class="draft-slots-bar">
+            <div class="draft-slot-group">
+              <div class="draft-slot-label"><span>WEAPONS</span><span class="${slots.weapons.length >= slots.maxWeaponSlots ? 'full' : ''}">${slots.weapons.length}/${slots.maxWeaponSlots}</span></div>
+              <div class="draft-slot-row">${wSockets}</div>
+            </div>
+            <div class="draft-slot-group">
+              <div class="draft-slot-label"><span>STATS</span><span class="${slots.passives.length >= slots.maxPassiveSlots ? 'full' : ''}">${slots.passives.length}/${slots.maxPassiveSlots}</span></div>
+              <div class="draft-slot-row">${pSockets}</div>
+            </div>
+          </div>
+        `;
+      })()
+    : '';
+
   const cards = choices
     .map((c) => {
       const tier =
@@ -282,6 +347,7 @@ export function renderUpgradeDraftHtml(
             ${isBossChest ? 'Relic cache' : `Level ${level}`}
           </div>
         </div>
+        ${slotsBarHtml}
         ${cards}
         ${
           rerolls > 0

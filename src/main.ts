@@ -56,6 +56,8 @@ function bootstrap(): void {
               weapons: game.player.weapons,
               passives: game.player.passives,
               relics: game.player.relics,
+              maxWeaponSlots: game.maxWeaponSlots,
+              maxPassiveSlots: game.maxPassiveSlots,
               damageMult: game.player.damageMult,
               fireRateMult: game.player.fireRateMult,
               critChance: game.player.critChance,
@@ -63,11 +65,22 @@ function bootstrap(): void {
               armor: game.player.armor
             }
           : undefined;
+      const draftSlots =
+        phase === 'levelup'
+          ? {
+              weapons: game.player.weapons,
+              passives: game.player.passives,
+              relics: game.player.relics,
+              maxWeaponSlots: game.maxWeaponSlots,
+              maxPassiveSlots: game.maxPassiveSlots
+            }
+          : undefined;
       overlays.renderPhase(phase, {
         choices,
         level: game.player.level,
         rerolls: game.player.rerolls,
         isBossChest: game.isBossDraft,
+        draftSlots,
         stats,
         pauseBuild
       });
@@ -98,6 +111,10 @@ function bootstrap(): void {
   });
 
   bridge.onAdReadyChange(() => {
+    overlays.refreshExternalState();
+  });
+
+  bridge.onPrivacyOptionsChange(() => {
     overlays.refreshExternalState();
   });
 

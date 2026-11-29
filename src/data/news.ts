@@ -14,17 +14,17 @@ const LIVE_NEWS_URL = 'https://pearsiono.github.io/stillpoint/news.json';
 
 export const BUNDLED_NEWS: NewsEntry[] = [
   {
-    id: 'dev_1_0_roadmap',
-    date: '2026-11-23',
+    id: 'welcome_1_0_0',
+    date: '2026-11-29',
     kind: 'announcement',
-    title: 'Welcome to STILLPOINT 1.0 & Road to 1.1',
+    title: 'Welcome to STILLPOINT 1.0',
     summary:
-      'STILLPOINT is launching free on iPhone with zero forced ads. Here is what is coming next in our first major post-launch update.',
+      'STILLPOINT is live on iPhone — a free, offline-ready one-thumb bullet-hell roguelike with zero forced ads.',
     bullets: [
-      '3 Wasteland Factions with weekly shared kill objectives and faction emblem rewards.',
-      'Weekly Developer 1-of-1 Vault Auctions where veterans bid Shards on handcrafted unique coatings.',
-      'Player Skin Marketplace built on server-verified accounts so rare pattern seeds and low-float FN drops can be traded for Shards.',
-      'Weekly Seeded Challenge Runs with exclusive serialized leaderboard trophies.'
+      'Lift your thumb to trigger Stillpoint slow-motion, graze enemy fire to recharge Focus, and watch your gauge so you do not trigger Reactor Stall.',
+      'Combine any of 12 Ships, 16 Weapons (with Lv5 Evolutions), 9 Cores, and Pick-10 Loadout modules freely in the Hangar.',
+      'Battle across 4 Sectors, stack Modifiers for bonus Shards, and customize your fleet with rolled Coatings, Trails, and Auras in the Armory.',
+      'Compete on Game Center leaderboards, sync progress privately via iCloud, and check Dispatch anytime for live patch notes.'
     ]
   },
   {

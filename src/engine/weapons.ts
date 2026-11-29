@@ -54,8 +54,13 @@ export interface HaloBladeRender {
 export interface PrismDroneRender {
   x: number;
   y: number;
+  vx: number;
+  vy: number;
   angle: number;
+  muzzleFlash: number;
+  hasTarget: boolean;
   evolved: boolean;
+  trail: Array<{ x: number; y: number }>;
 }
 
 export interface FlailRender {
@@ -66,11 +71,16 @@ export interface FlailRender {
   evolved: boolean;
 }
 
+export function getBlastMult(player: PlayerState): number {
+  const blastLv = player.passives.find((p) => p.id === 'blast_capacitor')?.level ?? 0;
+  return 1 + blastLv * 0.15;
+}
+
 export function getGravityFlailPositions(player: PlayerState): FlailRender[] {
   const w = player.weapons.find((item) => item.id === 'grav_flail');
   if (!w) return [];
   const blend = player.stillpointBlend;
-  const count = w.evolved ? 2 : 1;
+  const count = (w.evolved ? 2 : 1) + Math.min(2, player.bonusProjectiles);
   const armLen = (82 + w.level * 9 + blend * 22) * player.areaMult;
   const ballR = (15 + w.level * 1.6 + (w.evolved ? 4 : 0)) * Math.min(1.45, player.areaMult);
   const res: FlailRender[] = [];
@@ -118,7 +128,7 @@ export function getHaloBladesPositions(player: PlayerState): HaloBladeRender[] {
 
   const result: HaloBladeRender[] = [];
   const blend = player.stillpointBlend;
-  const baseCount = w.evolved ? 5 : 2 + Math.floor((w.level + 1) / 2);
+  const baseCount = (w.evolved ? 5 : 2 + Math.floor((w.level + 1) / 2)) + Math.min(3, player.bonusProjectiles);
   const orbitRadius = (56 + blend * 30) * player.areaMult;
   const bladeRadius = (13 + w.level * 1.4 + blend * 5) * Math.min(1.5, player.areaMult);
 
@@ -155,58 +165,184 @@ export function getHaloBladesPositions(player: PlayerState): HaloBladeRender[] {
 export function getPrismDronePositions(player: PlayerState): PrismDroneRender[] {
   const w = player.weapons.find((item) => item.id === 'prism_drones');
   if (!w) return [];
-  const count = w.evolved ? 6 : 1 + Math.ceil(w.level / 2);
+  if (player.prismDrones.length > 0) {
+    return player.prismDrones.map((d) => ({
+      x: d.x,
+      y: d.y,
+      vx: d.vx,
+      vy: d.vy,
+      angle: d.aimAngle,
+      muzzleFlash: d.muzzleFlash,
+      hasTarget: d.targetId !== undefined,
+      evolved: w.evolved,
+      trail: d.trail
+    }));
+  }
+  const count = (w.evolved ? 6 : 1 + Math.ceil(w.level / 2)) + Math.min(3, player.bonusProjectiles);
   const blend = player.stillpointBlend;
-  const dist = (46 - blend * 14) * Math.min(1.3, player.areaMult);
+  const dist = (52 - blend * 10) * Math.min(1.3, player.areaMult);
   const result: PrismDroneRender[] = [];
   for (let i = 0; i < count; i++) {
     const ang = player.droneOrbitAngle + (i * Math.PI * 2) / count;
     result.push({
       x: player.x + Math.cos(ang) * dist,
       y: player.y + Math.sin(ang) * dist,
-      angle: ang,
-      evolved: w.evolved
+      vx: 0,
+      vy: 0,
+      angle: player.facingAngle,
+      muzzleFlash: 0,
+      hasTarget: false,
+      evolved: w.evolved,
+      trail: []
     });
   }
   return result;
+}
+
+function stepPrismDrones(ctx: WeaponWorldContext, w: OwnedWeapon, dtReal: number): void {
+  const { player, enemies } = ctx;
+  const count = (w.evolved ? 6 : 1 + Math.ceil(w.level / 2)) + Math.min(3, player.bonusProjectiles);
+  const blend = player.stillpointBlend;
+  const pool = player.prismDrones;
+
+  while (pool.length < count) {
+    const idx = pool.length;
+    const spawnAng = player.facingAngle + ((idx % 2 === 0 ? 1 : -1) * (0.9 + idx * 0.45));
+    pool.push({
+      x: player.x + Math.cos(spawnAng) * 26,
+      y: player.y + Math.sin(spawnAng) * 26,
+      vx: Math.cos(spawnAng) * 140,
+      vy: Math.sin(spawnAng) * 140,
+      aimAngle: player.facingAngle,
+      muzzleFlash: 0,
+      phase: idx * 1.7 + Math.random() * 0.6,
+      evolved: w.evolved,
+      trail: []
+    });
+  }
+  if (pool.length > count) {
+    pool.length = count;
+  }
+
+  const baseDist = (54 - blend * 10) * Math.min(1.3, player.areaMult);
+  const dtStep = Math.min(0.05, dtReal);
+  const playerSpeed = Math.hypot(player.vx, player.vy);
+  const moveDir = playerSpeed > 25 ? Math.atan2(player.vy, player.vx) : player.facingAngle;
+
+  for (let i = 0; i < pool.length; i++) {
+    const d = pool[i];
+    d.evolved = w.evolved;
+    d.muzzleFlash = Math.max(0, d.muzzleFlash - dtStep * 6.5);
+    d.phase += dtStep * (2.6 + blend * 1.4);
+
+    // Find a live target near the drone/player (spread slightly across enemies when multiple exist)
+    const target = findNearestEnemy(d.x, d.y, enemies, 480, player.inStillpoint);
+    d.targetId = target?.id;
+
+    // Wingman formation anchor: gently orbits + weaves in a figure-8 escort swoop
+    const slotAng = player.droneOrbitAngle + (i * Math.PI * 2) / Math.max(1, count);
+    const weaveRadial = Math.sin(d.phase * 1.15) * 11;
+    const weaveTang = Math.cos(d.phase * 0.78) * 14;
+    const cosS = Math.cos(slotAng);
+    const sinS = Math.sin(slotAng);
+    let goalX = player.x + cosS * (baseDist + weaveRadial) - sinS * weaveTang;
+    let goalY = player.y + sinS * (baseDist + weaveRadial) + cosS * weaveTang;
+
+    // Subtle escort lag behind ship thrust when cruising
+    if (playerSpeed > 30) {
+      goalX -= Math.cos(moveDir) * 8;
+      goalY -= Math.sin(moveDir) * 8;
+    }
+
+    // Stylistic attack lunge: dart out toward a firing flank on the target's side!
+    if (target) {
+      const tx = target.x - player.x;
+      const ty = target.y - player.y;
+      const tDist = Math.hypot(tx, ty) || 1;
+      const toTargetX = tx / tDist;
+      const toTargetY = ty / tDist;
+      // Lateral flank offset unique per drone so multiple drones fan out like interceptors
+      const side = (i % 2 === 0 ? 1 : -1) * (14 + Math.floor(i / 2) * 11);
+      const lunge = blend > 0.35 ? 20 : 28;
+      const desiredFlankX = player.x + toTargetX * (baseDist * 0.72 + lunge) - toTargetY * side;
+      const desiredFlankY = player.y + toTargetY * (baseDist * 0.72 + lunge) + toTargetX * side;
+      const flankMix = blend > 0.35 ? 0.62 : 0.48;
+      goalX = goalX * (1 - flankMix) + desiredFlankX * flankMix;
+      goalY = goalY * (1 - flankMix) + desiredFlankY * flankMix;
+    }
+
+    // Critically damped spring movement for fluid swooping, banking, and recoil recovery
+    const stiffness = blend > 0.35 ? 46 : 36;
+    const damping = blend > 0.35 ? 9.8 : 7.8;
+    const ax = (goalX - d.x) * stiffness - d.vx * damping;
+    const ay = (goalY - d.y) * stiffness - d.vy * damping;
+    d.vx += ax * dtStep;
+    d.vy += ay * dtStep;
+    d.x += d.vx * dtStep;
+    d.y += d.vy * dtStep;
+
+    // Keep drones tethered within reasonable escort leash if player blinks/teleports
+    const leash = 220;
+    const ldx = d.x - player.x;
+    const ldy = d.y - player.y;
+    const ldist = Math.hypot(ldx, ldy);
+    if (ldist > leash) {
+      d.x = player.x + (ldx / ldist) * leash;
+      d.y = player.y + (ldy / ldist) * leash;
+    }
+
+    // Smoothly turn nose toward active target (or bank along flight velocity when cruising)
+    const speed = Math.hypot(d.vx, d.vy);
+    const desiredAng = target
+      ? Math.atan2(target.y - d.y, target.x - d.x)
+      : speed > 28
+        ? Math.atan2(d.vy, d.vx)
+        : player.facingAngle;
+    const diff = Math.atan2(Math.sin(desiredAng - d.aimAngle), Math.cos(desiredAng - d.aimAngle));
+    d.aimAngle += diff * Math.min(1, dtStep * (target ? 18 : 10));
+
+    // Record short smooth ribbon trail for fighter-craft feel
+    const last = d.trail[d.trail.length - 1];
+    if (!last || (d.x - last.x) ** 2 + (d.y - last.y) ** 2 >= 25) {
+      d.trail.push({ x: d.x, y: d.y });
+      if (d.trail.length > 6) d.trail.shift();
+    }
+  }
 }
 
 export function updateWeapons(ctx: WeaponWorldContext, dtWorld: number, dtReal: number): void {
   const { player, enemies, playerBullets, hazards, particles } = ctx;
   const inStillpoint = player.inStillpoint;
   const startBulletLen = playerBullets.length;
-  const overclockMult = player.inOverclockRing ? 1.85 : 1;
-  const surgeMult = player.surgeTimer > 0 ? 1.32 : 1;
-  const frenzyMult = player.frenzyTimer > 0 ? 1.4 : 1;
-  const berserkMult = 1 + Math.min(0.6, player.berserkStacks * 0.08);
-  const momentumMult = player.modules.includes('momentum_drive')
-    ? 0.85 + player.momentumMoveTime * 0.55
-    : 1;
-  const bastionStillMult = ctx.vesselId === 'bastion' && inStillpoint ? 1.28 : 1;
-  const totalRateMult =
-    player.fireRateMult *
-    overclockMult *
-    surgeMult *
-    frenzyMult *
-    berserkMult *
-    momentumMult *
-    bastionStillMult;
+  const blastMult = getBlastMult(player);
+  const tempRateBonus =
+    (player.inOverclockRing ? 0.65 : 0) +
+    (player.surgeTimer > 0 ? 0.28 : 0) +
+    (player.frenzyTimer > 0 ? 0.32 : 0) +
+    Math.min(0.48, player.berserkStacks * 0.06) +
+    (player.scrapHasteTimer > 0 ? 0.08 : 0) +
+    (player.modules.includes('momentum_drive') ? -0.12 + player.momentumMoveTime * 0.44 : 0) +
+    (ctx.vesselId === 'bastion' && inStillpoint ? 0.2 : 0);
+  const totalRateMult = Math.min(4.5, Math.max(0.5, player.fireRateMult * (1 + tempRateBonus)));
 
   // Integrate continuous orbital phases so Stillpoint transitions never snap blade/drone angles
-  const orbSpin = player.relics.includes('orbital_overdrive') ? 1.35 : 1.0;
+  const orbSpin = (player.relics.includes('orbital_overdrive') ? 1.25 : 1.0) * Math.sqrt(totalRateMult);
   const haloW = player.weapons.find((item) => item.id === 'halo_blades');
   if (haloW) {
-    const haloSpeed = (2.8 + haloW.level * 0.35 + player.stillpointBlend * 3.8) * orbSpin;
+    const haloSpeed = (2.8 + haloW.level * 0.35 + player.stillpointBlend * 3.2) * orbSpin;
     player.haloOrbitAngle = (player.haloOrbitAngle + haloSpeed * dtReal) % (Math.PI * 200);
   }
   const droneW = player.weapons.find((item) => item.id === 'prism_drones');
   if (droneW) {
-    const droneSpeed = (1.8 + player.stillpointBlend * 2.2) * orbSpin;
+    const droneSpeed = (1.35 + player.stillpointBlend * 1.35) * orbSpin;
     player.droneOrbitAngle = (player.droneOrbitAngle + droneSpeed * dtReal) % (Math.PI * 200);
+    stepPrismDrones(ctx, droneW, dtReal);
+  } else if (player.prismDrones.length > 0) {
+    player.prismDrones.length = 0;
   }
   const flailW = player.weapons.find((item) => item.id === 'grav_flail');
   if (flailW) {
-    const flailSpeed = (2.4 + flailW.level * 0.25 + player.stillpointBlend * 4.2) * orbSpin;
+    const flailSpeed = (2.4 + flailW.level * 0.25 + player.stillpointBlend * 3.4) * orbSpin;
     player.flailAngle = (player.flailAngle + flailSpeed * dtReal) % (Math.PI * 200);
   }
 
@@ -238,14 +374,14 @@ export function updateWeapons(ctx: WeaponWorldContext, dtWorld: number, dtReal: 
             vx: Math.cos(ang) * 380,
             vy: Math.sin(ang) * 380,
             radius: 5,
-            damage: b.damage * 0.65,
+            damage: b.damage * 0.38,
             pierce: 1,
             age: 0,
             maxAge: 1.4,
             color: '#f6c453',
             homing: 9,
             hitSet: new Set(),
-            blastRadius: 36 * player.areaMult,
+            blastRadius: 36 * player.areaMult * blastMult,
             sourceKey: 'shatter_mine'
           });
         }
@@ -293,7 +429,7 @@ export function updateWeapons(ctx: WeaponWorldContext, dtWorld: number, dtReal: 
       const h = hazards[i];
       if (h.kind === 'singularity' && h.collapsed) {
         const blastR = h.radius * (h.evolved ? 1.55 : 1.35);
-        const burstDmg = h.damagePerSec * (h.evolved ? 2.6 : 2.1);
+        const burstDmg = h.damagePerSec * (h.evolved ? 2.5 : 2.0) * blastMult;
         particles.burst(h.x, h.y, '#d96bff', 18, 80, 260, 4, 0.45);
         particles.ripple(h.x, h.y, blastR * 1.4, 14, '#d96bff', 0.4);
         sound.playShoot('mortar');
@@ -308,11 +444,15 @@ export function updateWeapons(ctx: WeaponWorldContext, dtWorld: number, dtReal: 
       }
     }
 
-    // Nova Pulse: Stillpoint implosion release mega-blast!
+    // Nova Pulse: Stillpoint implosion release mega-blast (requires >=0.35s hold, 1.2s CD)
     const nova = player.weapons.find((w) => w.id === 'nova_pulse');
-    if (nova && player.stillpointTimeHeld > 0.2) {
-      const radius = (140 + nova.level * 18 + (nova.evolved ? 40 : 0)) * player.areaMult;
-      const dmg = (42 + nova.level * 14 + (nova.evolved ? 40 : 0)) * player.damageMult;
+    if (nova && player.stillpointTimeHeld >= 0.35 && player.novaExitCooldown <= 0) {
+      player.novaExitCooldown = 1.2;
+      const projArea = 1 + player.bonusProjectiles * 0.1;
+      const projDmg = 1 + player.bonusProjectiles * 0.22;
+      const radius = (146 + nova.level * 16 + (nova.evolved ? 38 : 0)) * player.areaMult * blastMult * projArea;
+      const baseNova = nova.evolved ? 250 : 34 + nova.level * 30;
+      const dmg = baseNova * 1.45 * player.damageMult * blastMult * projDmg;
       fireNovaWave(ctx, radius, dmg, nova.evolved, true);
     }
 
@@ -323,14 +463,14 @@ export function updateWeapons(ctx: WeaponWorldContext, dtWorld: number, dtReal: 
     }
   }
 
-  // Update Rail Pylons continuously
-  updateActivePylons(ctx, dtWorld, dtReal);
+  // Update Rail Pylons continuously (now respects full fire-rate bonuses!)
+  updateActivePylons(ctx, dtWorld, dtReal, totalRateMult);
 
   for (const w of player.weapons) {
     // Stillpoint slows weapon cadence moderately (Overclock core boosts weaponDtReal separately)
     const dtWeapon = inStillpoint ? dtReal * 0.54 : dtWorld;
     w.cooldown -= dtWeapon * totalRateMult;
-    w.auxTimer += dtReal;
+    w.auxTimer += w.id === 'halo_blades' || w.id === 'grav_flail' ? dtWeapon * totalRateMult : dtReal;
     const readyBefore = w.cooldown <= 0;
 
     const runWeapon = () => {
@@ -351,7 +491,7 @@ export function updateWeapons(ctx: WeaponWorldContext, dtWorld: number, dtReal: 
           updateVoidMortars(ctx, w);
           break;
         case 'phase_daggers':
-          updatePhaseDaggers(ctx, w);
+          updatePhaseDaggers(ctx, w, totalRateMult);
           break;
         case 'chrono_scythe':
           updateChronoScythe(ctx, w);
@@ -435,11 +575,12 @@ function updatePulseLance(ctx: WeaponWorldContext, w: OwnedWeapon): void {
     : player.facingAngle;
 
   if (player.inStillpoint) {
-    w.cooldown = w.evolved ? 0.35 : Math.max(0.38, 0.56 - w.level * 0.03);
+    w.cooldown = w.evolved ? 0.34 : Math.max(0.4, 0.56 - w.level * 0.032);
     const opticLv = player.passives.find((p) => p.id === 'optic_relay')?.level ?? 0;
     const beamLen = 560;
-    const beamWidth = (w.evolved ? 18 : 11 + w.level * 1.4) * player.areaMult * (1 + opticLv * 0.14);
-    const dmg = (w.evolved ? 64 : 28 + w.level * 9) * player.damageMult;
+    const projBeamScale = 1 + player.bonusProjectiles * 0.14;
+    const beamWidth = (w.evolved ? 18 : 11 + w.level * 1.4) * player.areaMult * (1 + opticLv * 0.14) * projBeamScale;
+    const dmg = (w.evolved ? 86 : 34 + w.level * 10) * (1 + player.bonusProjectiles * 0.22) * player.damageMult;
     const offsets = w.evolved ? [-14, 14] : [0];
     const perpX = -Math.sin(aimAngle);
     const perpY = Math.cos(aimAngle);
@@ -481,7 +622,7 @@ function updatePulseLance(ctx: WeaponWorldContext, w: OwnedWeapon): void {
           x: player.x + Math.cos(aimAngle) * 190,
           y: player.y + Math.sin(aimAngle) * 190,
           radius: 54 * player.areaMult,
-          damagePerSec: 48 * player.damageMult,
+          damagePerSec: 52 * player.damageMult,
           age: 0,
           maxAge: 2.0 * (1 + corrLv * 0.2),
           color: ctx.accentColor,
@@ -495,11 +636,11 @@ function updatePulseLance(ctx: WeaponWorldContext, w: OwnedWeapon): void {
     return;
   }
 
-  w.cooldown = w.evolved ? 0.16 : Math.max(0.2, 0.37 - w.level * 0.03);
+  w.cooldown = w.evolved ? 0.23 : Math.max(0.24, 0.36 - w.level * 0.024);
   const shots =
     (w.evolved ? 4 : w.level >= 4 ? 3 : w.level >= 2 ? 2 : 1) + player.bonusProjectiles;
   const spread = shots === 1 ? 0 : 0.13;
-  const baseDmg = (w.evolved ? 28 : 13 + w.level * 4) * player.damageMult;
+  const baseDmg = (w.evolved ? 25 : 18 + w.level * 1.0) * player.damageMult;
   const speed = 530 * player.projectileSpeedMult;
 
   sound.playShoot('pulse');
@@ -528,11 +669,11 @@ function updatePulseLance(ctx: WeaponWorldContext, w: OwnedWeapon): void {
 function updateHaloBlades(ctx: WeaponWorldContext, w: OwnedWeapon): void {
   const { player, enemies, playerBullets } = ctx;
   const blades = getHaloBladesPositions(player);
-  const tickInterval = player.inStillpoint ? 0.095 : 0.16;
+  const tickInterval = player.inStillpoint ? 0.115 : 0.18;
 
   // Evolved ECLIPSE GYRO periodically launches homing solar razor flares!
   if (w.evolved && w.cooldown <= 0) {
-    w.cooldown = player.inStillpoint ? 0.55 : 0.9;
+    w.cooldown = player.inStillpoint ? 0.65 : 0.95;
     const target = findNearestEnemy(player.x, player.y, enemies, 540, true);
     const baseAng = target
       ? Math.atan2(target.y - player.y, target.x - player.x)
@@ -547,7 +688,7 @@ function updateHaloBlades(ctx: WeaponWorldContext, w: OwnedWeapon): void {
         vx: Math.cos(ang) * 480,
         vy: Math.sin(ang) * 480,
         radius: 6,
-        damage: 32 * player.damageMult,
+        damage: 36 * player.damageMult,
         pierce: 2,
         age: 0,
         maxAge: 1.4,
@@ -561,11 +702,25 @@ function updateHaloBlades(ctx: WeaponWorldContext, w: OwnedWeapon): void {
   }
 
   if (w.auxTimer < tickInterval) return;
-  w.auxTimer = 0;
+  w.auxTimer -= tickInterval;
 
-  const orbDmg = player.relics.includes('orbital_overdrive') ? 1.45 : 1.0;
+  // Echo Matrix relic support for orbitals: every 4th orbital tick deals a bonus double strike!
+  let echoBonus = 1;
+  if (player.relics.includes('echo_salvo')) {
+    player.echoSalvoCounter++;
+    if (player.echoSalvoCounter >= 4) {
+      player.echoSalvoCounter = 0;
+      echoBonus = 1.65;
+    }
+  }
+
+  const orbDmg = player.relics.includes('orbital_overdrive') ? 1.32 : 1.0;
   const dmg =
-    (w.evolved ? 36 : 15 + w.level * 5.2) * (player.inStillpoint ? 1.45 : 1) * player.damageMult * orbDmg;
+    (w.evolved ? 46 : 16 + w.level * 5.5) *
+    (player.inStillpoint ? 1.35 : 1) *
+    player.damageMult *
+    orbDmg *
+    echoBonus;
   const snap = [...enemies];
   for (const blade of blades) {
     for (const e of snap) {
@@ -586,12 +741,13 @@ function updateArcTether(ctx: WeaponWorldContext, w: OwnedWeapon): void {
 
   const inFocus = player.inStillpoint;
   w.cooldown = inFocus
-    ? w.evolved ? 0.16 : 0.24
-    : w.evolved ? 0.42 : Math.max(0.48, 0.88 - w.level * 0.08);
+    ? w.evolved ? 0.16 : Math.max(0.2, 0.24 - w.level * 0.008)
+    : w.evolved ? 0.34 : Math.max(0.4, 0.68 - w.level * 0.056);
 
-  const range = (255 + w.level * 20) * player.areaMult;
-  const maxChains = (w.evolved ? 8 : 3 + w.level) + (inFocus ? 3 : 0) + player.bonusProjectiles;
-  const dmg = (w.evolved ? 38 : 17 + w.level * 6) * (inFocus ? 1.1 : 1.15) * player.damageMult;
+  const range = (265 + w.level * 20) * player.areaMult;
+  const maxChains = (w.evolved ? 11 : 3 + w.level) + (inFocus ? 3 : 0) + player.bonusProjectiles * 2;
+  const projDmgMult = 1 + player.bonusProjectiles * 0.14;
+  const dmg = (w.evolved ? 62 : 24 + w.level * 6) * (inFocus ? 1.1 : 1.15) * projDmgMult * player.damageMult;
 
   const first = findNearestEnemy(player.x, player.y, enemies, range, false);
   let lastX = player.x;
@@ -600,6 +756,7 @@ function updateArcTether(ctx: WeaponWorldContext, w: OwnedWeapon): void {
     sound.playShoot('zap');
     const visited = new Set<number>([first.id]);
     let curr: Enemy = first;
+    let hops = 0;
     particles.arc(
       player.x,
       player.y,
@@ -613,7 +770,7 @@ function updateArcTether(ctx: WeaponWorldContext, w: OwnedWeapon): void {
 
     for (let c = 1; c < maxChains; c++) {
       let next: Enemy | null = null;
-      let bestD2 = (180 * player.areaMult) ** 2;
+      let bestD2 = (185 * player.areaMult) ** 2;
       for (const e of enemies) {
         if (e.hp <= 0 || visited.has(e.id)) continue;
         const d2 = (e.x - curr.x) ** 2 + (e.y - curr.y) ** 2;
@@ -623,6 +780,7 @@ function updateArcTether(ctx: WeaponWorldContext, w: OwnedWeapon): void {
         }
       }
       if (!next) break;
+      hops++;
       visited.add(next.id);
       particles.arc(
         curr.x,
@@ -635,6 +793,12 @@ function updateArcTether(ctx: WeaponWorldContext, w: OwnedWeapon): void {
       );
       ctx.damageEnemy(next, dmg * Math.pow(0.92, c), '#6fa8ff', false, 'arc_tether');
       curr = next;
+    }
+
+    // Solo-target overload rebound so Arc Tether stays competitive in 1v1 boss enclosures!
+    if (hops === 0 && maxChains > 1 && first.hp > 0) {
+      particles.arc(first.x + 14, first.y - 14, first.x - 14, first.y + 14, '#b8f7ff', 2.4, 0.16);
+      ctx.damageEnemy(first, dmg * 0.3, '#b8f7ff', false, 'arc_tether');
     }
     lastX = curr.x;
     lastY = curr.y;
@@ -657,7 +821,7 @@ function updatePrismDrones(ctx: WeaponWorldContext, w: OwnedWeapon): void {
   const { player, enemies, playerBullets, particles } = ctx;
   if (w.evolved && w.auxTimer >= 4.0) {
     w.auxTimer = 0;
-    if (player.shield < player.maxShield) {
+    if (player.shield < player.maxShield && !player.modules.includes('blood_pact')) {
       player.shield = Math.min(player.maxShield, player.shield + 7);
       particles.ring(player.x, player.y, '#7bf7ff', 14, 0.28);
     }
@@ -667,14 +831,25 @@ function updatePrismDrones(ctx: WeaponWorldContext, w: OwnedWeapon): void {
   const drones = getPrismDronePositions(player);
   const inFocus = player.inStillpoint;
   w.cooldown = inFocus
-    ? w.evolved ? 0.24 : 0.34
-    : w.evolved ? 0.32 : Math.max(0.36, 0.62 - w.level * 0.05);
+    ? w.evolved ? 0.26 : 0.36
+    : w.evolved ? 0.36 : Math.max(0.39, 0.62 - w.level * 0.045);
 
-  const dmg = (w.evolved ? 22 : 10 + w.level * 3.5) * player.damageMult;
-  for (const d of drones) {
+  const dmg = (w.evolved ? 25 : 13 + w.level * 2.2) * player.damageMult;
+  for (let di = 0; di < drones.length; di++) {
+    const d = drones[di];
     const target = findNearestEnemy(d.x, d.y, enemies, 480, inFocus);
     if (!target) continue;
     const baseAng = Math.atan2(target.y - d.y, target.x - d.x);
+    // Snap live drone nose onto target, flash muzzle, and kick back with crisp recoil!
+    const liveDrone = player.prismDrones[di];
+    if (liveDrone) {
+      liveDrone.aimAngle = baseAng;
+      liveDrone.muzzleFlash = 1.0;
+      liveDrone.vx -= Math.cos(baseAng) * 115;
+      liveDrone.vy -= Math.sin(baseAng) * 115;
+    }
+    const muzzleX = d.x + Math.cos(baseAng) * 11;
+    const muzzleY = d.y + Math.sin(baseAng) * 11;
     const rays = inFocus ? (w.evolved ? [-0.14, 0, 0.14] : [-0.11, 0.11]) : [0];
     for (const off of rays) {
       const ang = baseAng + off;
@@ -682,12 +857,12 @@ function updatePrismDrones(ctx: WeaponWorldContext, w: OwnedWeapon): void {
       playerBullets.push({
         id: ctx.nextId(),
         kind: 'prism_bolt',
-        x: d.x,
-        y: d.y,
+        x: muzzleX,
+        y: muzzleY,
         vx: Math.cos(ang) * spd,
         vy: Math.sin(ang) * spd,
         radius: 4.5,
-        damage: dmg * (inFocus ? 0.85 : 1),
+        damage: dmg * (inFocus ? 0.75 : 1),
         pierce: inFocus || w.evolved ? 2 : 1,
         age: 0,
         maxAge: 1.05,
@@ -704,10 +879,13 @@ function updateVoidMortars(ctx: WeaponWorldContext, w: OwnedWeapon): void {
   const { player, enemies, playerBullets } = ctx;
   if (w.cooldown > 0) return;
 
-  w.cooldown = w.evolved ? 1.05 : Math.max(1.2, 1.85 - w.level * 0.13);
-  const count = (w.evolved ? 2 : w.level >= 4 ? 2 : 1) + Math.min(1, player.bonusProjectiles);
-  const dmg = (w.evolved ? 48 : 22 + w.level * 7) * player.damageMult;
-  const blastR = (68 + w.level * 7 + (w.evolved ? 18 : 0)) * player.areaMult;
+  const blastMult = getBlastMult(player);
+  w.cooldown = w.evolved ? 1.0 : Math.max(1.15, 1.75 - w.level * 0.12);
+  const extraShells = Math.min(2, player.bonusProjectiles);
+  const overflowBonus = 1 + Math.max(0, player.bonusProjectiles - 2) * 0.18;
+  const count = (w.evolved ? 2 : w.level >= 4 ? 2 : 1) + extraShells;
+  const dmg = (w.evolved ? 64 : 26 + w.level * 6) * blastMult * overflowBonus * player.damageMult;
+  const blastR = (68 + w.level * 7 + (w.evolved ? 18 : 0)) * player.areaMult * blastMult;
 
   const nearby = enemies.filter(
     (e) => e.hp > 0 && (e.x - player.x) ** 2 + (e.y - player.y) ** 2 <= 460 * 460
@@ -752,41 +930,58 @@ function updateVoidMortars(ctx: WeaponWorldContext, w: OwnedWeapon): void {
   }
 }
 
-function updatePhaseDaggers(ctx: WeaponWorldContext, w: OwnedWeapon): void {
+function updatePhaseDaggers(ctx: WeaponWorldContext, w: OwnedWeapon, totalRateMult: number): void {
   const { player, enemies, playerBullets } = ctx;
   if (player.inStillpoint) return;
 
-  const spacing = w.evolved ? 34 : Math.max(38, 60 - w.level * 4);
+  const baseSpacing = w.evolved ? 34 : Math.max(39.5, 62 - w.level * 4.5);
+  const rateScale = 1 + (totalRateMult - 1) * 0.65;
+  const projScale = 1 + player.bonusProjectiles * 0.35;
+  const spacing = Math.max(16, baseSpacing / (Math.max(0.55, rateScale) * projScale));
   if (player.distanceMovedSinceDagger < spacing) return;
-  player.distanceMovedSinceDagger = 0;
+  player.distanceMovedSinceDagger -= spacing;
+  if (player.distanceMovedSinceDagger > spacing) player.distanceMovedSinceDagger = 0;
 
-  const maxPlanted = w.evolved ? 22 : 6 + w.level * 2;
-  let currentPlanted = 0;
-  let oldest: PlayerBullet | null = null;
-  for (const b of playerBullets) {
-    if (b.kind === 'dagger_planted') {
-      currentPlanted++;
-      if (!oldest) oldest = b;
+  const maxPlanted = (w.evolved ? 22 : 6 + w.level * 2) + player.bonusProjectiles * 3;
+  const releaseOldestIfFull = () => {
+    let currentPlanted = 0;
+    let oldest: PlayerBullet | null = null;
+    for (const b of playerBullets) {
+      if (b.kind === 'dagger_planted') {
+        currentPlanted++;
+        if (!oldest) oldest = b;
+      }
+    }
+    // When at planted cap, automatically release the oldest dagger as a homing blade so solo play never stalls
+    if (currentPlanted >= maxPlanted && oldest) {
+      oldest.kind = 'dagger_homing';
+      oldest.age = 0;
+      oldest.maxAge = 2.0;
+      oldest.homing = 10.5;
+      const target = findNearestEnemy(oldest.x, oldest.y, enemies, 640, true);
+      const ang = target
+        ? Math.atan2(target.y - oldest.y, target.x - oldest.x)
+        : player.facingAngle;
+      const spd = 470 * player.projectileSpeedMult;
+      oldest.vx = Math.cos(ang) * spd;
+      oldest.vy = Math.sin(ang) * spd;
+      oldest.targetId = target?.id;
+      sound.playShoot('dagger');
+    }
+  };
+
+  releaseOldestIfFull();
+  spawnPlantedDagger(ctx, w, player.x, player.y);
+
+  // Echo Matrix relic support for Phase Daggers: every 4th drop plants a twin dagger!
+  if (player.relics.includes('echo_salvo')) {
+    player.echoSalvoCounter++;
+    if (player.echoSalvoCounter >= 4) {
+      player.echoSalvoCounter = 0;
+      releaseOldestIfFull();
+      spawnPlantedDagger(ctx, w, player.x + (Math.random() - 0.5) * 14, player.y + (Math.random() - 0.5) * 14);
     }
   }
-  // When at planted cap, automatically release the oldest dagger as a homing blade so solo play never stalls
-  if (currentPlanted >= maxPlanted && oldest) {
-    oldest.kind = 'dagger_homing';
-    oldest.age = 0;
-    oldest.maxAge = 2.0;
-    oldest.homing = 10.5;
-    const target = findNearestEnemy(oldest.x, oldest.y, enemies, 640, true);
-    const ang = target
-      ? Math.atan2(target.y - oldest.y, target.x - oldest.x)
-      : player.facingAngle;
-    const spd = 470 * player.projectileSpeedMult;
-    oldest.vx = Math.cos(ang) * spd;
-    oldest.vy = Math.sin(ang) * spd;
-    oldest.targetId = target?.id;
-    sound.playShoot('dagger');
-  }
-
-  spawnPlantedDagger(ctx, w, player.x, player.y);
 }
 
 // Weapon 7: Chrono Scythe (boomerang blades that hover and shred in Stillpoint)
@@ -794,13 +989,13 @@ function updateChronoScythe(ctx: WeaponWorldContext, w: OwnedWeapon): void {
   const { player, enemies, playerBullets } = ctx;
   if (w.cooldown > 0) return;
 
-  w.cooldown = w.evolved ? 0.78 : Math.max(0.95, 1.55 - w.level * 0.11);
+  w.cooldown = w.evolved ? 0.9 : Math.max(1.02, 1.55 - w.level * 0.105);
   const count = (w.evolved ? 3 : w.level >= 4 ? 2 : 1) + player.bonusProjectiles;
   const target = findNearestEnemy(player.x, player.y, enemies, 500);
   const baseAng = target
     ? Math.atan2(target.y - player.y, target.x - player.x)
     : player.facingAngle;
-  const dmg = (w.evolved ? 44 : 18 + w.level * 7) * player.damageMult;
+  const dmg = (w.evolved ? 52 : 21 + w.level * 5.2) * player.damageMult;
   const speed = 380 * player.projectileSpeedMult;
 
   sound.playShoot('dagger');
@@ -833,13 +1028,13 @@ function updateRicochetShard(ctx: WeaponWorldContext, w: OwnedWeapon): void {
   const { player, enemies, playerBullets } = ctx;
   if (w.cooldown > 0) return;
 
-  w.cooldown = w.evolved ? 0.28 : Math.max(0.36, 0.65 - w.level * 0.055);
+  w.cooldown = w.evolved ? 0.3 : Math.max(0.36, 0.59 - w.level * 0.046);
   const count = (w.evolved ? 3 : w.level >= 3 ? 2 : 1) + player.bonusProjectiles;
   const target = findNearestEnemy(player.x, player.y, enemies, 540);
   const baseAng = target
     ? Math.atan2(target.y - player.y, target.x - player.x)
     : player.facingAngle;
-  const dmg = (w.evolved ? 30 : 14 + w.level * 4.5) * player.damageMult;
+  const dmg = (w.evolved ? 42 : 25 + w.level * 2.6) * player.damageMult;
   const speed = 560 * player.projectileSpeedMult;
 
   sound.playShoot('pulse');
@@ -855,7 +1050,7 @@ function updateRicochetShard(ctx: WeaponWorldContext, w: OwnedWeapon): void {
       radius: 5.5,
       damage: dmg,
       pierce: 1,
-      bounces: w.evolved ? 6 : 2 + w.level,
+      bounces: w.evolved ? 9 : 2 + w.level,
       age: 0,
       maxAge: 1.9,
       color: w.evolved ? '#f6c453' : '#5ce1e6',
@@ -872,9 +1067,12 @@ function updateNovaPulse(ctx: WeaponWorldContext, w: OwnedWeapon): void {
   if (player.inStillpoint) return; // Charges silently for release burst!
   if (w.cooldown > 0) return;
 
-  w.cooldown = w.evolved ? 1.05 : Math.max(1.2, 2.0 - w.level * 0.16);
-  const radius = (106 + w.level * 12 + (w.evolved ? 28 : 0)) * player.areaMult;
-  const dmg = (w.evolved ? 52 : 26 + w.level * 7) * player.damageMult;
+  const blastMult = getBlastMult(player);
+  const projArea = 1 + player.bonusProjectiles * 0.1;
+  const projDmg = 1 + player.bonusProjectiles * 0.22;
+  w.cooldown = w.evolved ? 0.88 : Math.max(1.0, 1.48 - w.level * 0.095);
+  const radius = (114 + w.level * 12 + (w.evolved ? 32 : 0)) * player.areaMult * blastMult * projArea;
+  const dmg = (w.evolved ? 250 : 34 + w.level * 30) * player.damageMult * blastMult * projDmg;
   fireNovaWave(ctx, radius, dmg, w.evolved, false);
 }
 
@@ -911,7 +1109,7 @@ function fireNovaWave(
     const dy = e.y - player.y;
     const d = Math.hypot(dx, dy) || 1;
     if (d <= radius + e.radius) {
-      ctx.damageEnemy(e, dmg * (evolved ? 1.25 : 1), color, isStillpointBurst, 'nova_pulse');
+      ctx.damageEnemy(e, dmg, color, isStillpointBurst, 'nova_pulse');
       if (!e.isBoss) {
         const push = isStillpointBurst ? 56 : 32;
         e.x += (dx / d) * push;
@@ -919,7 +1117,7 @@ function fireNovaWave(
       }
     }
   }
-  ctx.damageShrinesInRadius(player.x, player.y, radius, dmg * (evolved ? 1.25 : 1));
+  ctx.damageShrinesInRadius(player.x, player.y, radius, dmg);
 }
 
 // Weapon 10: Rail Pylons (autonomous beacons linking with laser tripwires in Stillpoint)
@@ -927,13 +1125,14 @@ function updateRailTurret(ctx: WeaponWorldContext, w: OwnedWeapon): void {
   const { player, pylons } = ctx;
   if (w.cooldown > 0) return;
 
-  w.cooldown = w.evolved ? 2.0 : Math.max(2.2, 3.4 - w.level * 0.24);
-  const maxPylons = w.evolved ? 5 : 2 + Math.floor(w.level / 2);
+  const projSpeed = 1 + player.bonusProjectiles * 0.25;
+  w.cooldown = (w.evolved ? 1.9 : Math.max(2.1, 3.2 - w.level * 0.22)) / projSpeed;
+  const maxPylons = (w.evolved ? 5 : 2 + Math.floor(w.level / 2)) + Math.min(3, player.bonusProjectiles);
   if (pylons.length >= maxPylons) {
     pylons.shift();
   }
   const ang = Math.random() * Math.PI * 2;
-  const orbDmg = player.relics.includes('orbital_overdrive') ? 1.45 : 1.0;
+  const orbDmg = player.relics.includes('orbital_overdrive') ? 1.32 : 1.0;
   pylons.push({
     id: ctx.nextId(),
     x: player.x + Math.cos(ang) * 42,
@@ -942,13 +1141,19 @@ function updateRailTurret(ctx: WeaponWorldContext, w: OwnedWeapon): void {
     maxAge: w.evolved ? 15 : 12,
     fireTimer: 0.2,
     evolved: w.evolved,
-    damage: (w.evolved ? 34 : 16 + w.level * 5) * player.damageMult * orbDmg
+    damage: (w.evolved ? 40 : 15 + w.level * 4.4) * player.damageMult * orbDmg
   });
   ctx.particles.ring(player.x + Math.cos(ang) * 42, player.y + Math.sin(ang) * 42, '#f6c453', 14, 0.26);
 }
 
-function updateActivePylons(ctx: WeaponWorldContext, dtWorld: number, dtReal: number): void {
+function updateActivePylons(
+  ctx: WeaponWorldContext,
+  dtWorld: number,
+  dtReal: number,
+  totalRateMult: number
+): void {
   const { player, enemies, pylons, playerBullets, lasers } = ctx;
+  const opticLv = player.passives.find((p) => p.id === 'optic_relay')?.level ?? 0;
 
   for (let i = pylons.length - 1; i >= 0; i--) {
     const py = pylons[i];
@@ -958,19 +1163,20 @@ function updateActivePylons(ctx: WeaponWorldContext, dtWorld: number, dtReal: nu
       continue;
     }
 
-    py.fireTimer -= player.inStillpoint ? dtReal * 0.9 : dtWorld * player.fireRateMult;
+    py.fireTimer -= (player.inStillpoint ? dtReal * 0.54 : dtWorld) * totalRateMult;
     if (py.fireTimer <= 0) {
       if (player.inStillpoint && pylons.length >= 2) {
         // Tripwire beam between pylons (avoid firing a duplicate reverse segment when only 2 pylons exist)
         py.fireTimer = 0.28;
         if (pylons.length === 2 && i === 1) continue;
         const next = pylons[(i + 1) % pylons.length];
+        const beamW = (py.evolved ? 11 : 7) * (1 + opticLv * 0.14);
         lasers.push({
           x1: py.x,
           y1: py.y,
           x2: next.x,
           y2: next.y,
-          width: py.evolved ? 11 : 7,
+          width: beamW,
           color: '#f6c453',
           alpha: 1,
           life: 0.22,
@@ -979,13 +1185,13 @@ function updateActivePylons(ctx: WeaponWorldContext, dtWorld: number, dtReal: nu
         });
         for (const e of [...enemies]) {
           if (e.hp <= 0) continue;
-          if (pointToSegmentDist(e.x, e.y, py.x, py.y, next.x, next.y) <= e.radius + 10) {
-            ctx.damageEnemy(e, py.damage * 1.4, '#f6c453', true, 'rail_turret');
+          if (pointToSegmentDist(e.x, e.y, py.x, py.y, next.x, next.y) <= e.radius + beamW * 0.8 + 4) {
+            ctx.damageEnemy(e, py.damage * 1.35, '#f6c453', true, 'rail_turret');
           }
         }
-        ctx.damageShrinesAlongLine(py.x, py.y, next.x, next.y, 10, py.damage * 1.4);
+        ctx.damageShrinesAlongLine(py.x, py.y, next.x, next.y, beamW * 0.8 + 4, py.damage * 1.35);
       } else {
-        py.fireTimer = py.evolved ? 0.42 : 0.62;
+        py.fireTimer = py.evolved ? 0.48 : 0.62;
         const target = findNearestEnemy(py.x, py.y, enemies, 470);
         if (target) {
           const ang = Math.atan2(target.y - py.y, target.x - py.x);
@@ -1020,7 +1226,7 @@ export function spawnPlantedDagger(
   x: number,
   y: number
 ): void {
-  const dmg = (w.evolved ? 42 : 20 + w.level * 6) * ctx.player.damageMult;
+  const dmg = (w.evolved ? 54 : 13 + w.level * 6) * ctx.player.damageMult;
   ctx.playerBullets.push({
     id: ctx.nextId(),
     kind: 'dagger_planted',
@@ -1043,16 +1249,18 @@ export function spawnPlantedDagger(
 // Weapon 11: Cryo Ring (chills enemies; Stillpoint shatters chilled foes)
 export function updateFrostNova(ctx: WeaponWorldContext, w: OwnedWeapon): void {
   const { player, enemies, playerBullets, hazards, particles } = ctx;
-  if (ctx.justEnteredStillpoint) {
-    // Shatter every chilled enemy within range!
+  const blastMult = getBlastMult(player);
+  if (ctx.justEnteredStillpoint && player.frostShatterCooldown <= 0) {
+    // Shatter every chilled enemy within range (1.1s cooldown prevents rapid-tap exploit)
     let shattered = 0;
     const range = (310 + w.level * 24) * player.areaMult;
-    const shatterDmg = (w.evolved ? 82 : 34 + w.level * 11) * player.damageMult;
+    const projShatter = 1 + player.bonusProjectiles * 0.18;
+    const shatterDmg = (w.evolved ? 145 : 40 + w.level * 15) * player.damageMult * blastMult * projShatter;
     for (const e of [...enemies]) {
       if (e.hp <= 0 || !(e.chillTimer && e.chillTimer > 0)) continue;
       if (Math.hypot(e.x - player.x, e.y - player.y) <= range) {
         shattered++;
-        const burstR = (w.evolved ? 84 : 56) * player.areaMult;
+        const burstR = (w.evolved ? 86 : 58) * player.areaMult * blastMult;
         ctx.damageEnemy(e, shatterDmg, '#9be8ff', true, 'frost_nova');
         particles.burst(e.x, e.y, '#9be8ff', 9, 85, 220, 2.1, 0.3);
         hazards.push({
@@ -1084,23 +1292,30 @@ export function updateFrostNova(ctx: WeaponWorldContext, w: OwnedWeapon): void {
       }
     }
     if (shattered > 0) {
+      player.frostShatterCooldown = 1.1;
       sound.playCoreBurst(shattered + 2, false);
       particles.callout(player.x, player.y - 42, `SHATTER ×${shattered}`, '#9be8ff', 1.15, 0.85);
     }
   }
 
   if (w.cooldown > 0) return;
-  w.cooldown = w.evolved ? 0.55 : Math.max(0.68, 1.12 - w.level * 0.085);
+  w.cooldown = w.evolved ? 0.52 : Math.max(0.6, 1.0 - w.level * 0.08);
 
-  const count = (w.evolved ? 8 : 5 + Math.floor(w.level / 2)) + player.bonusProjectiles;
-  const dmg = (w.evolved ? 28 : 15 + w.level * 4) * player.damageMult;
-  const spd = 360 * player.projectileSpeedMult;
-  const tgt = findNearestEnemy(player.x, player.y, enemies, 460);
+  const ringCount = (w.evolved ? 7 : 4 + Math.floor(w.level / 2)) + player.bonusProjectiles * 2;
+  const dmg = (w.evolved ? 44 : 18 + w.level * 4) * player.damageMult;
+  const spd = 385 * player.projectileSpeedMult;
+  const tgt = findNearestEnemy(player.x, player.y, enemies, 480, true);
   const base = tgt ? Math.atan2(tgt.y - player.y, tgt.x - player.x) : ctx.time * 1.3;
 
+  // Tight forward frost salvo (2 bolts, 3 evolved) for reliable single-target DPS + radial chill ring
+  const frontOffsets = w.evolved ? [-0.09, 0, 0.09] : [-0.06, 0.06];
+  const angles: number[] = frontOffsets.map((off) => base + off);
+  for (let i = 1; i < ringCount; i++) {
+    angles.push(base + (i * Math.PI * 2) / ringCount);
+  }
+
   sound.playShoot('pulse');
-  for (let i = 0; i < count; i++) {
-    const ang = base + (i * Math.PI * 2) / count;
+  for (const ang of angles) {
     playerBullets.push({
       id: ctx.nextId(),
       kind: 'frost_bolt',
@@ -1124,11 +1339,12 @@ export function updateFrostNova(ctx: WeaponWorldContext, w: OwnedWeapon): void {
 // Weapon 12: Swarm Missiles (homing rockets + Stillpoint lock-on salvo)
 function updateSwarmMissiles(ctx: WeaponWorldContext, w: OwnedWeapon): void {
   const { player, enemies, playerBullets } = ctx;
+  const blastMult = getBlastMult(player);
   if (player.inStillpoint) {
     // Paint lock-on reticles while in Stillpoint!
     if (w.cooldown > 0) return;
     w.cooldown = w.evolved ? 0.095 : 0.14;
-    const maxLocks = (w.evolved ? 14 : 5 + w.level * 2) + player.bonusProjectiles;
+    const maxLocks = (w.evolved ? 18 : 5 + w.level * 2) + player.bonusProjectiles * 2;
     if (player.missileLocks.length < maxLocks) {
       const candidates = enemies.filter((e) => e.hp > 0 && Math.hypot(e.x - player.x, e.y - player.y) < 520);
       if (candidates.length > 0) {
@@ -1141,9 +1357,9 @@ function updateSwarmMissiles(ctx: WeaponWorldContext, w: OwnedWeapon): void {
   }
 
   if (w.cooldown > 0) return;
-  w.cooldown = w.evolved ? 0.5 : Math.max(0.62, 1.05 - w.level * 0.08);
+  w.cooldown = w.evolved ? 0.52 : Math.max(0.66, 1.04 - w.level * 0.075);
   const count = (w.evolved ? 4 : w.level >= 4 ? 3 : 2) + player.bonusProjectiles;
-  const dmg = (w.evolved ? 36 : 16 + w.level * 5.5) * player.damageMult;
+  const dmg = (w.evolved ? 46 : 21 + w.level * 4.2) * player.damageMult;
   const spd = 420 * player.projectileSpeedMult;
 
   sound.playShoot('mortar');
@@ -1167,14 +1383,15 @@ function updateSwarmMissiles(ctx: WeaponWorldContext, w: OwnedWeapon): void {
       targetId: target?.id,
       hitSet: new Set(),
       evolved: w.evolved,
-      blastRadius: (w.evolved ? 54 : 36) * player.areaMult
+      blastRadius: (w.evolved ? 56 : 38) * player.areaMult * blastMult
     });
   }
 }
 
 function launchLockedMissiles(ctx: WeaponWorldContext, w: OwnedWeapon): void {
   const { player, playerBullets } = ctx;
-  const dmg = (w.evolved ? 46 : 22 + w.level * 7) * player.damageMult;
+  const blastMult = getBlastMult(player);
+  const dmg = (w.evolved ? 66 : 24 + w.level * 7) * player.damageMult;
   const spd = 460 * player.projectileSpeedMult;
   sound.playShoot('mortar');
   player.missileLocks.forEach((tid, idx) => {
@@ -1196,7 +1413,7 @@ function launchLockedMissiles(ctx: WeaponWorldContext, w: OwnedWeapon): void {
       targetId: tid,
       hitSet: new Set(),
       evolved: w.evolved,
-      blastRadius: (w.evolved ? 64 : 44) * player.areaMult
+      blastRadius: (w.evolved ? 64 : 44) * player.areaMult * blastMult
     });
   });
   ctx.particles.callout(player.x, player.y - 38, `SALVO ×${player.missileLocks.length}`, '#ff7b47', 1.15, 0.85);
@@ -1206,14 +1423,28 @@ function launchLockedMissiles(ctx: WeaponWorldContext, w: OwnedWeapon): void {
 // Weapon 13: Gravity Flail (tethered wrecking orb knocking waves back)
 function updateGravFlail(ctx: WeaponWorldContext, w: OwnedWeapon): void {
   const { player, enemies, hazards, particles } = ctx;
-  const tickInterval = player.inStillpoint ? 0.095 : 0.16;
+  const tickInterval = player.inStillpoint ? 0.115 : 0.18;
   if (w.auxTimer < tickInterval) return;
-  w.auxTimer = 0;
+  w.auxTimer -= tickInterval;
+
+  // Echo Matrix relic support for orbitals: every 4th flail tick deals a crushing bonus strike!
+  let echoBonus = 1;
+  if (player.relics.includes('echo_salvo')) {
+    player.echoSalvoCounter++;
+    if (player.echoSalvoCounter >= 4) {
+      player.echoSalvoCounter = 0;
+      echoBonus = 1.65;
+    }
+  }
 
   const flails = getGravityFlailPositions(player);
-  const orbDmg = player.relics.includes('orbital_overdrive') ? 1.45 : 1.0;
+  const orbDmg = player.relics.includes('orbital_overdrive') ? 1.32 : 1.0;
   const dmg =
-    (w.evolved ? 48 : 22 + w.level * 7) * (player.inStillpoint ? 1.4 : 1) * player.damageMult * orbDmg;
+    (w.evolved ? 64 : 26 + w.level * 6.5) *
+    (player.inStillpoint ? 1.35 : 1) *
+    player.damageMult *
+    orbDmg *
+    echoBonus;
   const heavyLv = player.passives.find((p) => p.id === 'heavy_frame')?.level ?? 0;
   const push = (26 + heavyLv * 6) * (player.inStillpoint ? 1.35 : 1);
 
@@ -1262,14 +1493,14 @@ function updateAcidSprayer(ctx: WeaponWorldContext, w: OwnedWeapon): void {
 
   const inFocus = player.inStillpoint;
   w.cooldown = inFocus
-    ? w.evolved ? 0.14 : 0.2
-    : w.evolved ? 0.24 : Math.max(0.28, 0.52 - w.level * 0.045);
+    ? w.evolved ? 0.16 : 0.22
+    : w.evolved ? 0.26 : Math.max(0.31, 0.54 - w.level * 0.045);
 
   const tgt = findNearestEnemy(player.x, player.y, enemies, inFocus ? 520 : 320, inFocus);
   const baseAng = tgt ? Math.atan2(tgt.y - player.y, tgt.x - player.x) : player.facingAngle;
-  const count = (w.evolved ? 4 : w.level >= 3 ? 3 : 2) + Math.min(2, player.bonusProjectiles);
+  const count = (w.evolved ? 4 : w.level >= 3 ? 3 : 2) + Math.min(3, player.bonusProjectiles);
   const corrLv = player.passives.find((p) => p.id === 'corrosive_vat')?.level ?? 0;
-  const dmg = (w.evolved ? 22 : 9 + w.level * 3.2) * (1 + corrLv * 0.2) * player.damageMult;
+  const dmg = (w.evolved ? 26 : 10 + w.level * 2.6) * (1 + corrLv * 0.2) * player.damageMult;
   const spd = (inFocus ? 480 : 300) * player.projectileSpeedMult;
 
   sound.playShoot('pulse');
@@ -1304,13 +1535,14 @@ function updateMirrorBeam(ctx: WeaponWorldContext, w: OwnedWeapon): void {
 
   const inFocus = player.inStillpoint;
   w.cooldown = inFocus
-    ? w.evolved ? 0.26 : 0.38
-    : w.evolved ? 0.42 : Math.max(0.5, 0.85 - w.level * 0.065);
+    ? w.evolved ? 0.26 : 0.34
+    : w.evolved ? 0.36 : Math.max(0.44, 0.72 - w.level * 0.055);
 
   const opticLv = player.passives.find((p) => p.id === 'optic_relay')?.level ?? 0;
   const beamW = (w.evolved ? 13 : 7 + w.level * 1.1) * player.areaMult * (1 + opticLv * 0.14);
   const beamLen = (inFocus ? 520 : 410) * (1 + opticLv * 0.1);
-  const dmg = (w.evolved ? 48 : 22 + w.level * 7) * player.damageMult;
+  const projDmgMult = 1 + player.bonusProjectiles * 0.14;
+  const dmg = (w.evolved ? 102 : 28 + w.level * 11.5) * (inFocus ? 1.2 : 1) * projDmgMult * player.damageMult;
   const tgt = findNearestEnemy(player.x, player.y, enemies, beamLen, true);
   const baseAng = tgt ? Math.atan2(tgt.y - player.y, tgt.x - player.x) : player.facingAngle;
 
@@ -1319,6 +1551,11 @@ function updateMirrorBeam(ctx: WeaponWorldContext, w: OwnedWeapon): void {
     : inFocus
       ? [-0.24, 0, 0.24]
       : [0];
+  // Bonus projectiles add extra angled refraction rays!
+  const extraRays = Math.min(2, player.bonusProjectiles);
+  for (let r = 1; r <= extraRays; r++) {
+    rayOffsets.push(-0.12 * r, 0.12 * r);
+  }
 
   sound.playShoot('rail');
   for (const off of rayOffsets) {
@@ -1376,17 +1613,17 @@ function updateShatterMine(ctx: WeaponWorldContext, w: OwnedWeapon): void {
   const { player, enemies, playerBullets } = ctx;
   if (player.inStillpoint || w.cooldown > 0) return;
 
-  w.cooldown = w.evolved ? 0.7 : Math.max(0.82, 1.32 - w.level * 0.1);
+  w.cooldown = w.evolved ? 0.82 : Math.max(0.79, 1.24 - w.level * 0.09);
+  const maxMines = (w.evolved ? 12 : 7) + player.bonusProjectiles * 2;
   let activeMines = 0;
   for (const b of playerBullets) {
     if (b.kind === 'seeker_mine') activeMines++;
   }
-  if (activeMines >= (w.evolved ? 12 : 7)) return;
+  if (activeMines >= maxMines) return;
 
-  const blastLv = player.passives.find((p) => p.id === 'blast_capacitor')?.level ?? 0;
-  const blastMult = 1 + blastLv * 0.18;
-  const count = (w.evolved ? 2 : w.level >= 4 ? 2 : 1) + Math.min(1, player.bonusProjectiles);
-  const dmg = (w.evolved ? 54 : 28 + w.level * 8) * blastMult * player.damageMult;
+  const blastMult = getBlastMult(player);
+  const count = (w.evolved ? 2 : w.level >= 4 ? 2 : 1) + Math.min(2, player.bonusProjectiles);
+  const dmg = (w.evolved ? 72 : 44 + w.level * 5.2) * blastMult * player.damageMult;
   const blastR = (64 + w.level * 6) * player.areaMult * blastMult;
   const tgt = findNearestEnemy(player.x, player.y, enemies, 480);
 
