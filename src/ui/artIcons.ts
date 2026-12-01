@@ -1,4 +1,4 @@
-import { CoreId, PassiveId, RelicId, SectorId, SkinId, VesselId, WeaponId } from '../types';
+import { CoreId, EquipmentId, PassiveId, RelicId, SectorId, SkinId, VesselId, WeaponId } from '../types';
 
 export type RarityTier = 'common' | 'good' | 'rare' | 'epic' | 'gold' | 'mythic';
 
@@ -43,6 +43,25 @@ export function rarityForLevel(level: number, evolved = false): RarityTier {
   if (level === 3) return 'rare';
   if (level === 2) return 'good';
   return 'common';
+}
+
+export function rarityForEquipmentLevel(level: number): RarityTier {
+  if (level >= 3) return 'gold';
+  if (level === 2) return 'epic';
+  return 'rare';
+}
+
+const AUX_ICON_URL: Record<EquipmentId, string> = {
+  ciws_turret: './art/icon_aux_ciws.png',
+  target_painter: './art/icon_aux_painter.png',
+  ecm_jammer: './art/icon_aux_jammer.png',
+  aegis_projector: './art/icon_aux_aegis.png',
+  holo_decoy: './art/icon_aux_decoy.png',
+  repair_drone: './art/icon_aux_welder.png'
+};
+
+export function equipmentIconImg(id: EquipmentId, size = 32): string {
+  return `<img src="${AUX_ICON_URL[id]}" width="${size}" height="${size}" class="art-img" alt="" draggable="false" />`;
 }
 
 export function rarityForVessel(id: VesselId): RarityTier {
@@ -287,6 +306,15 @@ export function artIconImg(key: string, size = 32): string {
     const w = WEAPON_ICON_URL[key as WeaponId];
     const st = w.filter ? `style="filter:${w.filter}"` : '';
     return `<img src="${w.src}" width="${size}" height="${size}" class="art-img" ${st} alt="" draggable="false" />`;
+  }
+  if (key.startsWith('aux_')) {
+    const eid = key.slice(4) as EquipmentId;
+    if (eid in AUX_ICON_URL) {
+      return equipmentIconImg(eid, size);
+    }
+  }
+  if (key in AUX_ICON_URL) {
+    return equipmentIconImg(key as EquipmentId, size);
   }
   if (key in PASSIVE_SEALS) {
     return passiveBadgeSvg(key as PassiveId, size);

@@ -1,14 +1,23 @@
 import { HudSnapshot } from '../engine/game';
-import { OwnedPassive, OwnedWeapon, RelicId, UpgradeChoice } from '../types';
-import { artIconImg, rarityForLevel, relicBadgeSvg, relicGenericSvg } from './artIcons';
+import { DraftKind, OwnedEquipment, OwnedPassive, OwnedWeapon, RelicId, UpgradeChoice } from '../types';
+import {
+  artIconImg,
+  equipmentIconImg,
+  rarityForEquipmentLevel,
+  rarityForLevel,
+  relicBadgeSvg,
+  relicGenericSvg
+} from './artIcons';
 import { svgIcon } from './icons';
 
 export interface DraftSlotContext {
   weapons: OwnedWeapon[];
   passives: OwnedPassive[];
+  equipment: OwnedEquipment[];
   relics: RelicId[];
   maxWeaponSlots: number;
   maxPassiveSlots: number;
+  maxEquipmentSlots: number;
 }
 
 export function formatTime(sec: number): string {
@@ -25,6 +34,7 @@ export class HudView {
   private lvTag: HTMLSpanElement;
   private weaponSlotsWrap: HTMLDivElement;
   private passiveSlotsWrap: HTMLDivElement;
+  private auxSlotsWrap: HTMLDivElement;
   private timerEl: HTMLDivElement;
   private scoreEl: HTMLDivElement;
   private bossArea: HTMLDivElement;
@@ -58,6 +68,10 @@ export class HudView {
                 <span class="hud-rack-tag stat">STAT</span>
                 <div class="hud-slot-row" id="hud-passive-slots"></div>
               </div>
+              <div class="hud-meta-line">
+                <span class="hud-rack-tag aux">AUX</span>
+                <div class="hud-slot-row" id="hud-aux-slots"></div>
+              </div>
             </div>
           </div>
 
@@ -87,6 +101,7 @@ export class HudView {
     this.lvTag = this.root.querySelector('#hud-lv')!;
     this.weaponSlotsWrap = this.root.querySelector('#hud-weapon-slots')!;
     this.passiveSlotsWrap = this.root.querySelector('#hud-passive-slots')!;
+    this.auxSlotsWrap = this.root.querySelector('#hud-aux-slots')!;
     this.timerEl = this.root.querySelector('#hud-timer')!;
     this.scoreEl = this.root.querySelector('#hud-score')!;
     this.bossArea = this.root.querySelector('#hud-boss')!;
@@ -136,10 +151,12 @@ export class HudView {
     }
 
     const loadoutKey =
-      `${h.maxWeaponSlots}/${h.maxPassiveSlots}|` +
+      `${h.maxWeaponSlots}/${h.maxPassiveSlots}/${h.maxEquipmentSlots}|` +
       h.weapons.map((w) => `${w.id}${w.level}${w.evolved ? 'E' : ''}`).join(',') +
       '|' +
       h.passives.map((p) => `${p.id}${p.level}`).join(',') +
+      '|' +
+      h.equipment.map((e) => `${e.id}${e.level}`).join(',') +
       '|' +
       h.relics.join(',');
     if (loadoutKey !== this.lastLoadoutKey) {
@@ -169,12 +186,26 @@ export class HudView {
           pSlots.push('<span class="hud-slot empty-slot empty-passive" aria-label="Empty stat slot"></span>');
         }
       }
+
+      const eSlots: string[] = [];
+      for (let i = 0; i < h.maxEquipmentSlots; i++) {
+        const eq = h.equipment[i];
+        if (eq) {
+          const tier = rarityForEquipmentLevel(eq.level);
+          eSlots.push(
+            `<span class="r-frame hud-slot aux-slot ${tier}">${equipmentIconImg(eq.id, 17)}<span class="slot-lv">${eq.level}</span></span>`
+          );
+        } else {
+          eSlots.push('<span class="hud-slot empty-slot empty-aux" aria-label="Empty ship system slot"></span>');
+        }
+      }
       const rHtml =
         h.relics.length > 0
           ? `<span class="hud-slot-sep"></span><span class="r-frame hud-slot relic-slot gold">${relicGenericSvg(20)}<span class="slot-lv">${h.relics.length}</span></span>`
           : '';
       this.weaponSlotsWrap.innerHTML = wSlots.join('');
-      this.passiveSlotsWrap.innerHTML = pSlots.join('') + rHtml;
+      this.passiveSlotsWrap.innerHTML = pSlots.join('');
+      this.auxSlotsWrap.innerHTML = eSlots.join('') + rHtml;
     }
 
     const bossKey = h.boss
@@ -214,11 +245,38 @@ export function renderUpgradeDraftHtml(
   choices: UpgradeChoice[],
   level: number,
   rerolls: number,
-  isBossChest: boolean,
+  draftKind: DraftKind,
   slots?: DraftSlotContext
 ): string {
+  const isBossChest = draftKind === 'chest';
+  const isDropPod = draftKind === 'pod';
+
   const slotsBarHtml = slots
     ? (() => {
+        const eSockets = Array.from({ length: slots.maxEquipmentSlots }, (_, i) => {
+          const eq = slots.equipment[i];
+          if (eq) {
+            const tier = rarityForEquipmentLevel(eq.level);
+            return `<span class="r-frame draft-mini-slot aux-slot ${tier}">${equipmentIconImg(eq.id, 17)}<span class="slot-lv">${eq.level}</span></span>`;
+          }
+          return '<span class="draft-mini-slot empty-slot empty-aux"></span>';
+        }).join('');
+
+        if (isDropPod) {
+          return `
+            <div class="draft-slots-bar pod-mode">
+              <div class="draft-slot-group">
+                <div class="draft-slot-label">
+                  <span style="color:#52d6e8">SHIP SYSTEMS (AUX)</span>
+                  <span class="${slots.equipment.length >= slots.maxEquipmentSlots ? 'full' : ''}">${slots.equipment.length}/${slots.maxEquipmentSlots}</span>
+                </div>
+                <div class="draft-slot-row">${eSockets}</div>
+              </div>
+              <div class="draft-pod-hint">Drop Pod · Utility hardware (LV 1–3)</div>
+            </div>
+          `;
+        }
+
         const wSockets = Array.from({ length: slots.maxWeaponSlots }, (_, i) => {
           const w = slots.weapons[i];
           if (w) {
@@ -257,9 +315,11 @@ export function renderUpgradeDraftHtml(
           ? 'mythic'
           : c.kind === 'relic'
             ? 'gold'
-            : c.kind === 'heal'
-              ? 'good'
-              : rarityForLevel(c.level ?? 1, false);
+            : c.kind === 'equipment'
+              ? rarityForEquipmentLevel(c.level ?? 1)
+              : c.kind === 'heal'
+                ? 'good'
+                : rarityForLevel(c.level ?? 1, false);
       const pips =
         c.level && c.maxLevel
           ? `<div class="pips">${Array.from({ length: c.maxLevel }, (_, i) => `<span class="pip ${i < c.level! ? 'on' : ''}"></span>`).join('')}</div>`
@@ -269,11 +329,13 @@ export function renderUpgradeDraftHtml(
           ? 'Evolve'
           : c.kind === 'relic'
             ? 'Relic'
-            : c.kind === 'heal'
-              ? 'Repair'
-              : c.kind === 'passive'
-                ? 'Stat'
-                : 'Weapon';
+            : c.kind === 'equipment'
+              ? 'AUX'
+              : c.kind === 'heal'
+                ? 'Repair'
+                : c.kind === 'passive'
+                  ? 'Stat'
+                  : 'Weapon';
       const tag = c.isOverclocked
         ? '+2 LV'
         : c.isNew && !c.pairIconKey
@@ -287,36 +349,46 @@ export function renderUpgradeDraftHtml(
           ? 'evo'
           : c.kind === 'relic'
             ? 'relic'
-            : c.isOverclocked
-              ? 'cursed'
-              : c.kind === 'passive'
-                ? 'passive'
-                : '';
+            : c.kind === 'equipment'
+              ? 'equipment'
+              : c.isOverclocked
+                ? 'cursed'
+                : c.kind === 'passive'
+                  ? 'passive'
+                  : '';
       const iconBoxClass =
         c.kind === 'passive'
           ? 'passive-box'
           : c.kind === 'relic'
             ? 'relic-box'
-            : '';
+            : c.kind === 'equipment'
+              ? 'aux-box'
+              : '';
       const iconHtml =
         c.kind === 'relic' && c.relicId
           ? relicBadgeSvg(c.relicId, 44)
-          : artIconImg(c.iconKey, c.kind === 'passive' ? 44 : 36);
+          : c.kind === 'equipment' && c.equipmentId
+            ? equipmentIconImg(c.equipmentId, 38)
+            : artIconImg(c.iconKey, c.kind === 'passive' ? 44 : 36);
       const titleColor =
         c.kind === 'evolution'
           ? '#ff7c76'
           : c.kind === 'relic'
             ? 'var(--gold)'
-            : c.isOverclocked
-              ? '#f28a52'
-              : c.kind === 'passive'
-                ? '#d8e6e2'
-                : 'var(--ink)';
+            : c.kind === 'equipment'
+              ? '#8be8f5'
+              : c.isOverclocked
+                ? '#f28a52'
+                : c.kind === 'passive'
+                  ? '#d8e6e2'
+                  : 'var(--ink)';
       const tagStyle = c.isOverclocked
         ? 'color:#f47a72'
-        : c.kind === 'passive'
-          ? 'color:var(--accent)'
-          : '';
+        : c.kind === 'equipment'
+          ? 'color:#52d6e8'
+          : c.kind === 'passive'
+            ? 'color:var(--accent)'
+            : '';
       return `
         <button class="draft-card ${cardClass}" data-choice="${c.id}">
           <div class="r-frame draft-icon-box ${iconBoxClass} ${tier}">
@@ -339,12 +411,16 @@ export function renderUpgradeDraftHtml(
     })
     .join('');
 
+  const modalTitle = isDropPod ? 'Tactical Drop Pod' : isBossChest ? 'Relic cache' : `Level ${level}`;
+  const modalTitleColor = isDropPod ? '#52d6e8' : isBossChest ? 'var(--gold)' : 'var(--ink)';
+  const modalBorderStyle = isDropPod ? 'style="border-top-color:#52d6e8"' : '';
+
   return `
     <div class="modal-backdrop">
-      <div class="modal-box">
+      <div class="modal-box" ${modalBorderStyle}>
         <div class="modal-head">
-          <div class="modal-title" style="color:${isBossChest ? 'var(--gold)' : 'var(--ink)'}">
-            ${isBossChest ? 'Relic cache' : `Level ${level}`}
+          <div class="modal-title" style="color:${modalTitleColor}">
+            ${modalTitle}
           </div>
         </div>
         ${slotsBarHtml}

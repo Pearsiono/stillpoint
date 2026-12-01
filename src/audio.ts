@@ -792,6 +792,38 @@ export class SoundEngine {
     osc.stop(now + 0.38);
   }
 
+  playCiws(): void {
+    if (!this.ctx || !this.sfxGain || !this.sfxEnabled) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(1180 + Math.random() * 180, now);
+    osc.frequency.exponentialRampToValueAtTime(340, now + 0.032);
+    g.gain.setValueAtTime(0.085, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.038);
+    osc.connect(g);
+    g.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.042);
+  }
+
+  playShieldBlock(): void {
+    if (!this.ctx || !this.sfxGain || !this.sfxEnabled) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(760, now);
+    osc.frequency.exponentialRampToValueAtTime(1280, now + 0.065);
+    g.gain.setValueAtTime(0.14, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    osc.connect(g);
+    g.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.1);
+  }
+
   playCrateTick(pitch = 1): void {
     if (!this.ctx || !this.sfxGain || !this.sfxEnabled) return;
     const now = this.ctx.currentTime;

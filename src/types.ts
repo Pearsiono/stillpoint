@@ -177,6 +177,24 @@ export type PassiveId =
   | 'optic_relay'
   | 'blast_capacitor';
 
+export type EquipmentId =
+  | 'ciws_turret'
+  | 'target_painter'
+  | 'ecm_jammer'
+  | 'aegis_projector'
+  | 'holo_decoy'
+  | 'repair_drone';
+
+export interface EquipmentDef {
+  id: EquipmentId;
+  name: string;
+  accent: string;
+  shortDesc: string;
+  stillpointShort: string;
+  levelNotes: [string, string, string];
+  maxLevel: number;
+}
+
 export type MetaUpgradeId =
   | 'hull_integrity'
   | 'kinetic_core'
@@ -425,6 +443,13 @@ export interface OwnedPassive {
   level: number;
 }
 
+export interface OwnedEquipment {
+  id: EquipmentId;
+  level: number;
+}
+
+export type DraftKind = 'level' | 'chest' | 'pod';
+
 export type DraftCurseId =
   | 'fragile_hull'
   | 'fast_hostiles'
@@ -433,7 +458,7 @@ export type DraftCurseId =
   | 'blood_tax';
 
 export interface UpgradeChoice {
-  kind: 'weapon' | 'passive' | 'evolution' | 'relic' | 'heal';
+  kind: 'weapon' | 'passive' | 'evolution' | 'relic' | 'equipment' | 'heal';
   id: string;
   title: string;
   line: string;
@@ -451,6 +476,48 @@ export interface UpgradeChoice {
   weaponId?: WeaponId;
   passiveId?: PassiveId;
   relicId?: RelicId;
+  equipmentId?: EquipmentId;
+}
+
+export interface HoloDecoy {
+  id: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  age: number;
+  maxAge: number;
+  soakLeft: number;
+  soakMax: number;
+  hitFlash: number;
+  level: number;
+}
+
+export interface EquipmentRuntimeState {
+  ciwsAngle: number;
+  ciwsCooldown: number;
+  ciwsRecoil: number;
+  ciwsMuzzleFlash: number;
+  ciwsTracer?: { x1: number; y1: number; x2: number; y2: number; timer: number };
+  painterAngle: number;
+  paintedEnemyIds: number[];
+  jammerAngle: number;
+  jammerPulsePhase: number;
+  aegisAngle: number;
+  aegisCharges: number;
+  aegisMaxCharges: number;
+  aegisRechargeTimer: number;
+  aegisRechargeDuration: number;
+  aegisHitFlash: number;
+  decoyCooldown: number;
+  welderX: number;
+  welderY: number;
+  welderAngle: number;
+  welderOrbitAngle: number;
+  welderNoHitTimer: number;
+  welderBeamTimer: number;
+  welderSparkTimer: number;
+  welderInitialized: boolean;
 }
 
 export interface BlinkDecoy {
@@ -570,9 +637,11 @@ export interface PlayerState {
   modules: ModuleId[];
   weapons: OwnedWeapon[];
   passives: OwnedPassive[];
+  equipment: OwnedEquipment[];
   relics: RelicId[];
   pacts: PactId[];
   curses: DraftCurseId[];
+  equipState: EquipmentRuntimeState;
   trail: Array<{ x: number; y: number; alpha: number }>;
   distanceMovedSinceDagger: number;
   distanceMovedSinceMine: number;
@@ -660,6 +729,9 @@ export interface Enemy {
   burnTimer?: number;
   primedTimer?: number;
   catalystMark?: number;
+  paintedTimer?: number;
+  paintedLevel?: number;
+  jammedTimer?: number;
   stunTimer?: number;
   shardSpillCooldown?: number;
   telegraphAngle?: number;
@@ -684,6 +756,7 @@ export interface EnemyBullet {
   maxAge: number;
   grazed: boolean;
   color: string;
+  ciwsHits?: number;
 }
 
 export type PlayerBulletKind =
@@ -788,7 +861,7 @@ export interface LaserBeam {
 
 export interface Pickup {
   id: number;
-  kind: 'xp_small' | 'xp_mid' | 'xp_large' | 'heal' | 'blood_cell' | 'shard' | 'magnet' | 'chest';
+  kind: 'xp_small' | 'xp_mid' | 'xp_large' | 'heal' | 'blood_cell' | 'shard' | 'magnet' | 'chest' | 'drop_pod';
   x: number;
   y: number;
   vx: number;

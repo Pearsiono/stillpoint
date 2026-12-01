@@ -1,6 +1,19 @@
 import { sound } from '../audio';
 import { bridge } from '../bridge';
 import { HEAT_MODS, RELICS } from '../data/builds';
+import {
+  createInitialEquipmentState,
+  EQUIPMENT,
+  generateDropPodChoices,
+  getAegisSpecs,
+  getCiwsSpecs,
+  getEcmJammerSpecs,
+  getEquipmentLevel,
+  getHoloDecoySpecs,
+  getTargetPainterSpecs,
+  getWelderSpecs,
+  MAX_EQUIPMENT_SLOTS
+} from '../data/equipment';
 import { FINISHES, getEffectVisualParams } from '../data/finishes';
 import { getActiveLoadout } from '../data/loadout';
 import {
@@ -26,11 +39,13 @@ import {
   BlinkDecoy,
   BossEnclosure,
   CoreId,
+  DraftKind,
   Enemy,
   EnemyBullet,
   GamePhase,
   HazardZone,
   HeatId,
+  HoloDecoy,
   LaserBeam,
   MetaSave,
   MeteorStrike,
@@ -92,9 +107,11 @@ export interface HudSnapshot {
   stalled: boolean;
   weapons: PlayerState['weapons'];
   passives: PlayerState['passives'];
+  equipment: PlayerState['equipment'];
   relics: RelicId[];
   maxWeaponSlots: number;
   maxPassiveSlots: number;
+  maxEquipmentSlots: number;
   boss: { name: string; hp: number; maxHp: number } | null;
   bossWarning: string | null;
   eventBanner: string | null;
@@ -132,6 +149,7 @@ export class StillpointGame {
   hazards: HazardZone[] = [];
   nodes: WorldNode[] = [];
   decoys: BlinkDecoy[] = [];
+  holoDecoys: HoloDecoy[] = [];
   mines: WakeMine[] = [];
   echoes: PhaseEcho[] = [];
   meteors: MeteorStrike[] = [];
@@ -154,11 +172,13 @@ export class StillpointGame {
   private endlessBossTimer = 85;
   private nextEventIdx = 0;
   private endlessEventTimer = 75;
+  private nextPodIdx = 0;
+  private endlessPodTimer = 65;
   private eventBanner: string | null = null;
   private eventBannerTimer = 0;
   private meteorWavesLeft = 0;
   private meteorSpawnTimer = 0;
-  private pendingBossDraft = false;
+  private pendingDraftKind: DraftKind = 'level';
   private currentChoices: UpgradeChoice[] = [];
   private hasUsedStillpoint = false;
   private tutorialTimer = 0;
@@ -182,7 +202,11 @@ export class StillpointGame {
   };
 
   get isBossDraft(): boolean {
-    return this.pendingBossDraft;
+    return this.pendingDraftKind === 'chest';
+  }
+
+  get draftKind(): DraftKind {
+    return this.pendingDraftKind;
   }
 
   get maxWeaponSlots(): number {
@@ -191,6 +215,10 @@ export class StillpointGame {
 
   get maxPassiveSlots(): number {
     return MAX_PASSIVE_SLOTS;
+  }
+
+  get maxEquipmentSlots(): number {
+    return MAX_EQUIPMENT_SLOTS;
   }
 
   constructor(canvas: HTMLCanvasElement, save: MetaSave, callbacks: GameCallbacks) {
@@ -495,10 +523,49 @@ export class StillpointGame {
           level: Math.min(PASSIVES[picked.passiveId].maxLevel, addLv)
         });
       }
+    } else if (picked.kind === 'equipment' && picked.equipmentId) {
+      const def = EQUIPMENT[picked.equipmentId];
+      const existing = this.player.equipment.find((e) => e.id === picked.equipmentId);
+      if (existing) {
+        existing.level = Math.min(def.maxLevel, existing.level + 1);
+      } else {
+        this.player.equipment.push({ id: picked.equipmentId, level: 1 });
+      }
+      const newLv = this.player.equipment.find((e) => e.id === picked.equipmentId)?.level ?? 1;
+      const es = this.player.equipState;
+      if (picked.equipmentId === 'aegis_projector') {
+        const specs = getAegisSpecs(newLv);
+        es.aegisMaxCharges = specs.maxCharges;
+        es.aegisCharges = specs.maxCharges;
+        es.aegisRechargeDuration = specs.rechargeSec;
+        es.aegisRechargeTimer = 0;
+      } else if (picked.equipmentId === 'holo_decoy') {
+        es.decoyCooldown = Math.min(es.decoyCooldown, 0.8);
+      } else if (picked.equipmentId === 'repair_drone') {
+        es.welderInitialized = false;
+      }
+      this.particles.ripple(this.player.x, this.player.y, 195, 13, def.accent, 0.48);
+      this.particles.callout(
+        this.player.x,
+        this.player.y - 42,
+        `${def.name} LV ${newLv}`,
+        def.accent,
+        1.1,
+        1.0
+      );
     } else if (picked.kind === 'heal') {
-      this.healPlayer(this.player.maxHp * 0.3);
-      this.player.kineticCharge = this.player.maxKineticCharge;
-      this.bonusHealDmg += 0.06;
+      if (picked.id.startsWith('pod_overhaul:')) {
+        this.healPlayer(this.player.maxHp * 0.35);
+        if (!this.player.modules.includes('blood_pact')) {
+          this.player.shield = this.player.maxShield;
+        }
+        this.player.kineticCharge = this.player.maxKineticCharge;
+        this.bonusHealDmg += 0.08;
+      } else {
+        this.healPlayer(this.player.maxHp * 0.3);
+        this.player.kineticCharge = this.player.maxKineticCharge;
+        this.bonusHealDmg += 0.06;
+      }
     }
 
     // Apply OVERCLOCKED draft curse tradeoff when accepted!
@@ -515,7 +582,7 @@ export class StillpointGame {
     sound.playLevelUp();
 
     this.currentChoices = [];
-    this.pendingBossDraft = false;
+    this.pendingDraftKind = 'level';
 
     // Cascade any overflow multi-level XP cleanly instead of stalling until next gem
     if (this.player.xp >= this.player.xpToNext) {
@@ -531,7 +598,7 @@ export class StillpointGame {
           this.particles.callout(this.player.x, this.player.y - 30, `+${healed} HP`, '#8ee06c', 0.9, 0.65);
         }
       }
-      this.openUpgradeDraft(false);
+      this.openUpgradeDraft('level');
       return;
     }
 
@@ -547,7 +614,15 @@ export class StillpointGame {
     this.player.rerolls--;
     bridge.haptic('light');
     const draftCount = this.player.modules.includes('risk_strict') ? 2 : 3;
-    this.currentChoices = generateUpgradeChoices(this.player, draftCount, this.pendingBossDraft, this.vesselId);
+    this.currentChoices =
+      this.pendingDraftKind === 'pod'
+        ? generateDropPodChoices(this.player, draftCount)
+        : generateUpgradeChoices(
+            this.player,
+            draftCount,
+            this.pendingDraftKind === 'chest',
+            this.vesselId
+          );
     this.callbacks.onPhaseChange('levelup', this.currentChoices);
     return this.currentChoices;
   }
@@ -580,6 +655,7 @@ export class StillpointGame {
     this.hazards = [];
     this.nodes = [];
     this.decoys = [];
+    this.holoDecoys = [];
     this.mines = [];
     this.echoes = [];
     this.meteors = [];
@@ -653,9 +729,11 @@ export class StillpointGame {
       modules: activeModules,
       weapons: [{ id: this.weaponId, level: starterLevel, evolved: false, cooldown: 0.18, auxTimer: 0 }],
       passives: [],
+      equipment: [],
       relics: [],
       pacts: [],
       curses: [],
+      equipState: createInitialEquipmentState(),
       trail: [],
       distanceMovedSinceDagger: 0,
       distanceMovedSinceMine: 0,
@@ -745,6 +823,9 @@ export class StillpointGame {
     this.endlessBossTimer = 85;
     this.nextEventIdx = 0;
     this.endlessEventTimer = 75;
+    this.nextPodIdx = 0;
+    this.endlessPodTimer = 65;
+    this.pendingDraftKind = 'level';
     this.eventBanner = null;
     this.eventBannerTimer = 0;
     this.meteorWavesLeft = 0;
@@ -1269,8 +1350,9 @@ export class StillpointGame {
     this.cameraY += (camTY - this.cameraY) * Math.min(1, dtReal * 8.5);
     this.shakeMag *= Math.pow(0.84, dtReal * 60);
 
-    // 5. Mid-Run Tactical Events, World Nodes, Decoys, Mines, Echoes, Meteors, Bosses & Waves
+    // 5. Mid-Run Tactical Events, Drop Pods, World Nodes, Decoys, Mines, Echoes, Meteors, Bosses & Waves
     this.updateTacticalEvents(dtWorld);
+    this.updateDropPodDirector(dtWorld);
     this.updateWorldNodes(dtWorld, dtReal);
     this.updateDecoysAndMeteors(dtWorld, dtReal);
     this.updateMinesAndEchoes(dtWorld, dtReal);
@@ -1287,6 +1369,8 @@ export class StillpointGame {
     const weaponDtReal =
       player.inStillpoint && this.coreId === 'overclock' && player.coreActiveThisHold ? dtReal * 1.75 : dtReal;
     updateWeapons(this.makeWeaponCtx(justEntered, justExited), dtWorld, weaponDtReal);
+    if (this.phase !== 'playing') return;
+    this.updateShipEquipment(dtWorld, dtReal);
     if (this.phase !== 'playing') return;
     this.updateHazards(dtWorld, dtReal);
     if (this.phase !== 'playing') return;
@@ -1783,7 +1867,7 @@ export class StillpointGame {
           pierce: 2,
           age: 0,
           maxAge: 0.85,
-          color: '#ff9f43',
+          color: '#62e8ff',
           homing: 0,
           hitSet: new Set()
         });
@@ -2169,7 +2253,7 @@ export class StillpointGame {
               pierce: 2,
               age: 0,
               maxAge: 0.75,
-              color: '#ff7b47',
+              color: '#5cd68d',
               homing: 0,
               hitSet: new Set(),
               sourceKey: 'core'
@@ -2267,6 +2351,359 @@ export class StillpointGame {
       sound.playBossWarn();
       this.meteorWavesLeft = 6;
       this.meteorSpawnTimer = 0.2;
+    }
+  }
+
+  private updateDropPodDirector(dtWorld: number): void {
+    if (this.enclosure.active || this.enclosure.warningTimer > 0) return;
+
+    const podTimes = [32, 88, 145, 205, 268, 330];
+    let shouldDrop = false;
+    if (this.nextPodIdx < podTimes.length) {
+      if (this.stats.elapsed >= podTimes[this.nextPodIdx]) {
+        this.nextPodIdx++;
+        shouldDrop = true;
+      }
+    } else {
+      this.endlessPodTimer -= dtWorld;
+      if (this.endlessPodTimer <= 0) {
+        this.endlessPodTimer = 65;
+        shouldDrop = true;
+      }
+    }
+    if (!shouldDrop) return;
+
+    let activePods = 0;
+    for (const pk of this.pickups) {
+      if (pk.kind === 'drop_pod') activePods++;
+    }
+    if (activePods >= 2) return;
+
+    const p = this.player;
+    const baseAng =
+      Math.hypot(p.vx, p.vy) > 30
+        ? p.facingAngle + (Math.random() - 0.5) * 1.4
+        : Math.random() * Math.PI * 2;
+    const dist = 148 + Math.random() * 58;
+    const px = p.x + Math.cos(baseAng) * dist;
+    const py = p.y + Math.sin(baseAng) * dist;
+
+    this.pickups.push({
+      id: this.nextEntityId++,
+      kind: 'drop_pod',
+      x: px,
+      y: py,
+      vx: 0,
+      vy: 0,
+      value: 1,
+      age: 0,
+      magnetized: false
+    });
+    this.eventBanner = 'Tactical Drop Pod';
+    this.eventBannerTimer = 3.0;
+    this.particles.ripple(px, py, 138, 12, '#52d6e8', 0.48);
+    this.particles.burst(px, py, '#52d6e8', 12, 55, 165, 2.5, 0.36);
+    this.particles.burst(px, py, '#f0b84e', 6, 40, 120, 2.2, 0.3);
+    this.particles.callout(px, py - 28, 'DROP POD', '#52d6e8', 1.05, 1.0);
+    sound.playLevelUp();
+    bridge.haptic('light');
+  }
+
+  private normalizeAngleDiff(a: number): number {
+    let d = a;
+    while (d > Math.PI) d -= Math.PI * 2;
+    while (d < -Math.PI) d += Math.PI * 2;
+    return d;
+  }
+
+  private updateShipEquipment(dtWorld: number, dtReal: number): void {
+    const p = this.player;
+    const es = p.equipState;
+
+    // 1. CIWS Phalanx — rotary point-defense turret intercepting incoming enemy bullets
+    es.ciwsRecoil = Math.max(0, es.ciwsRecoil - dtReal * 7.5);
+    es.ciwsMuzzleFlash = Math.max(0, es.ciwsMuzzleFlash - dtReal * 10);
+    if (es.ciwsTracer) {
+      es.ciwsTracer.timer -= dtReal;
+      if (es.ciwsTracer.timer <= 0) es.ciwsTracer = undefined;
+    }
+    const ciwsLv = getEquipmentLevel(p, 'ciws_turret');
+    if (ciwsLv > 0) {
+      const specs = getCiwsSpecs(ciwsLv);
+      const ciwsDt = p.inStillpoint ? dtReal * 1.3 : dtReal;
+      es.ciwsCooldown = Math.max(0, es.ciwsCooldown - ciwsDt);
+
+      const pickCiwsTarget = (): number => {
+        let bestIdx = -1;
+        let bestScore = Infinity;
+        const r2 = specs.range * specs.range;
+        for (let i = 0; i < this.enemyBullets.length; i++) {
+          const b = this.enemyBullets[i];
+          const dx = b.x - p.x;
+          const dy = b.y - p.y;
+          const d2 = dx * dx + dy * dy;
+          if (d2 > r2) continue;
+          const dist = Math.sqrt(d2) || 1;
+          const spd = Math.hypot(b.vx, b.vy) || 1;
+          // Prefer bullets actively approaching the player over shots already flying away
+          const closing = ((-dx) * b.vx + (-dy) * b.vy) / (dist * spd);
+          if (closing < -0.18 && dist > specs.range * 0.65) continue;
+          const score = dist * (closing > 0.25 ? 0.72 : 1.0);
+          if (score < bestScore) {
+            bestScore = score;
+            bestIdx = i;
+          }
+        }
+        return bestIdx;
+      };
+
+      const previewIdx = pickCiwsTarget();
+      if (previewIdx >= 0) {
+        const tb = this.enemyBullets[previewIdx];
+        const desired = Math.atan2(tb.y - p.y, tb.x - p.x);
+        es.ciwsAngle += this.normalizeAngleDiff(desired - es.ciwsAngle) * Math.min(1, dtReal * 22);
+      } else {
+        es.ciwsAngle += this.normalizeAngleDiff(p.facingAngle - es.ciwsAngle) * Math.min(1, dtReal * 6);
+      }
+
+      if (es.ciwsCooldown <= 0 && previewIdx >= 0) {
+        let fired = false;
+        for (let shot = 0; shot < specs.burst; shot++) {
+          const idx = pickCiwsTarget();
+          if (idx < 0) break;
+          const b = this.enemyBullets[idx];
+          const mountX = p.x - Math.cos(p.facingAngle) * 7 + Math.sin(p.facingAngle) * 14;
+          const mountY = p.y - Math.sin(p.facingAngle) * 7 - Math.cos(p.facingAngle) * 14;
+          const ang = Math.atan2(b.y - mountY, b.x - mountX);
+          es.ciwsAngle = ang;
+          const muzzleX = mountX + Math.cos(ang) * 13;
+          const muzzleY = mountY + Math.sin(ang) * 13;
+
+          es.ciwsTracer = { x1: muzzleX, y1: muzzleY, x2: b.x, y2: b.y, timer: 0.11 };
+          es.ciwsRecoil = 1;
+          es.ciwsMuzzleFlash = 1;
+          fired = true;
+
+          if (b.kind === 'heavy_orb' && (b.ciwsHits ?? 0) < 1) {
+            b.ciwsHits = 1;
+            this.particles.burst(b.x, b.y, '#9ef7ff', 4, 35, 115, 2.0, 0.2);
+          } else {
+            this.enemyBullets.splice(idx, 1);
+            this.particles.burst(b.x, b.y, '#52d6e8', 5, 45, 130, 2.0, 0.22);
+            this.particles.ripple(b.x, b.y, 18, 4, '#b8fbff', 0.16);
+          }
+          if (p.inStillpoint) {
+            p.kineticCharge = Math.min(p.maxKineticCharge, p.kineticCharge + 2.5);
+          }
+        }
+        if (fired) {
+          es.ciwsCooldown = specs.cooldown;
+          sound.playCiws();
+        }
+      }
+    }
+
+    // 2. Target Painter — laser designator locking onto bosses & highest-HP threats
+    const painterLv = getEquipmentLevel(p, 'target_painter');
+    es.paintedEnemyIds = [];
+    if (painterLv > 0) {
+      const specs = getTargetPainterSpecs(painterLv);
+      const r2 = specs.range * specs.range;
+      const maxTargets = p.inStillpoint ? 2 : 1;
+      const candidates = this.enemies
+        .filter((e) => e.hp > 0 && (e.x - p.x) ** 2 + (e.y - p.y) ** 2 <= r2)
+        .sort((a, b) => {
+          const prioA = (a.isBoss ? 2 : a.isElite ? 1 : 0);
+          const prioB = (b.isBoss ? 2 : b.isElite ? 1 : 0);
+          if (prioB !== prioA) return prioB - prioA;
+          return b.hp - a.hp;
+        })
+        .slice(0, maxTargets);
+
+      for (const t of candidates) {
+        t.paintedTimer = 0.28;
+        t.paintedLevel = painterLv;
+        es.paintedEnemyIds.push(t.id);
+      }
+      if (candidates.length > 0) {
+        const primary = candidates[0];
+        const desired = Math.atan2(primary.y - p.y, primary.x - p.x);
+        es.painterAngle += this.normalizeAngleDiff(desired - es.painterAngle) * Math.min(1, dtReal * 18);
+      } else {
+        es.painterAngle += this.normalizeAngleDiff(p.facingAngle - es.painterAngle) * Math.min(1, dtReal * 6);
+      }
+    }
+
+    // 3. ECM Jammer — rotating electronic warfare radar dish & sweep pulse
+    const jammerLv = getEquipmentLevel(p, 'ecm_jammer');
+    if (jammerLv > 0) {
+      es.jammerAngle += dtReal * (2.6 + jammerLv * 0.55);
+      es.jammerPulsePhase = (es.jammerPulsePhase + dtReal * (p.inStillpoint ? 0.9 : 0.62)) % 1;
+    }
+
+    // 4. Aegis Buckler — directional front energy shield with recharging charges
+    es.aegisHitFlash = Math.max(0, es.aegisHitFlash - dtReal * 6);
+    const aegisLv = getEquipmentLevel(p, 'aegis_projector');
+    if (aegisLv > 0) {
+      const specs = getAegisSpecs(aegisLv);
+      es.aegisMaxCharges = specs.maxCharges;
+      es.aegisRechargeDuration = specs.rechargeSec;
+      if (es.aegisCharges < specs.maxCharges) {
+        es.aegisRechargeTimer += dtReal;
+        if (es.aegisRechargeTimer >= specs.rechargeSec) {
+          es.aegisRechargeTimer -= specs.rechargeSec;
+          es.aegisCharges = Math.min(specs.maxCharges, es.aegisCharges + 1);
+        }
+      } else {
+        es.aegisRechargeTimer = 0;
+      }
+
+      let desiredAegis = p.facingAngle;
+      if (p.inStillpoint || Math.hypot(p.vx, p.vy) < 35) {
+        // Gently face nearest approaching bullet cluster when stationary / in Stillpoint
+        let nearD2 = 195 * 195;
+        let nearB: EnemyBullet | null = null;
+        for (const b of this.enemyBullets) {
+          const d2 = (b.x - p.x) ** 2 + (b.y - p.y) ** 2;
+          if (d2 < nearD2) {
+            nearD2 = d2;
+            nearB = b;
+          }
+        }
+        if (nearB) {
+          desiredAegis = Math.atan2(nearB.y - p.y, nearB.x - p.x);
+        }
+      }
+      es.aegisAngle += this.normalizeAngleDiff(desiredAegis - es.aegisAngle) * Math.min(1, dtReal * 13);
+    }
+
+    // 5. Holo-Decoy Pod — periodically launches aggro-drawing ship holograms
+    for (let i = this.holoDecoys.length - 1; i >= 0; i--) {
+      const hd = this.holoDecoys[i];
+      hd.age += dtWorld;
+      hd.x += hd.vx * dtWorld;
+      hd.y += hd.vy * dtWorld;
+      hd.vx *= Math.pow(0.92, dtWorld * 60);
+      hd.vy *= Math.pow(0.92, dtWorld * 60);
+      if (this.enclosure.active) {
+        const pad = 22;
+        hd.x = Math.max(this.enclosure.cx - this.enclosure.halfW + pad, Math.min(this.enclosure.cx + this.enclosure.halfW - pad, hd.x));
+        hd.y = Math.max(this.enclosure.cy - this.enclosure.halfH + pad, Math.min(this.enclosure.cy + this.enclosure.halfH - pad, hd.y));
+      }
+      hd.hitFlash = Math.max(0, hd.hitFlash - dtReal * 7);
+      if (hd.age >= hd.maxAge || hd.soakLeft <= 0) {
+        this.particles.burst(hd.x, hd.y, '#a985f5', 10, 45, 145, 2.3, 0.34);
+        this.particles.ripple(hd.x, hd.y, hd.level >= 3 ? 98 : 48, 8, '#72e8ff', 0.3);
+        if (hd.level >= 3) {
+          for (const e of this.enemies) {
+            if (e.hp > 0 && !e.isBoss && Math.hypot(e.x - hd.x, e.y - hd.y) <= 95 + e.radius) {
+              e.stunTimer = Math.max(e.stunTimer ?? 0, 0.85);
+            }
+          }
+        }
+        this.holoDecoys.splice(i, 1);
+      }
+    }
+    const decoyLv = getEquipmentLevel(p, 'holo_decoy');
+    if (decoyLv > 0) {
+      const specs = getHoloDecoySpecs(decoyLv);
+      if (this.holoDecoys.length === 0) {
+        es.decoyCooldown = Math.max(0, es.decoyCooldown - dtWorld);
+        if (es.decoyCooldown <= 0) {
+          const threat = findNearestEnemy(p.x, p.y, this.enemies, 460, false);
+          if (threat) {
+            const toThreat = Math.atan2(threat.y - p.y, threat.x - p.x);
+            const side = Math.random() < 0.5 ? 1 : -1;
+            const spawnAng = toThreat + side * 1.15;
+            let hx = p.x + Math.cos(spawnAng) * 74;
+            let hy = p.y + Math.sin(spawnAng) * 74;
+            if (this.enclosure.active) {
+              const pad = 26;
+              hx = Math.max(this.enclosure.cx - this.enclosure.halfW + pad, Math.min(this.enclosure.cx + this.enclosure.halfW - pad, hx));
+              hy = Math.max(this.enclosure.cy - this.enclosure.halfH + pad, Math.min(this.enclosure.cy + this.enclosure.halfH - pad, hy));
+            }
+            this.holoDecoys.push({
+              id: this.nextEntityId++,
+              x: hx,
+              y: hy,
+              vx: Math.cos(spawnAng) * 32,
+              vy: Math.sin(spawnAng) * 32,
+              age: 0,
+              maxAge: specs.duration,
+              soakLeft: specs.soak,
+              soakMax: specs.soak,
+              hitFlash: 0,
+              level: decoyLv
+            });
+            es.decoyCooldown = specs.cooldown;
+            this.particles.ripple(hx, hy, 56, 7, '#a985f5', 0.32);
+            this.particles.callout(hx, hy - 22, 'HOLO DECOY', '#b89cff', 0.85, 0.7);
+            sound.playShieldBlock();
+          }
+        }
+      }
+    }
+
+    // 6. Welder Drone — escort repair bot welding shield & patching hull when unhit
+    const welderLv = getEquipmentLevel(p, 'repair_drone');
+    if (welderLv > 0) {
+      const specs = getWelderSpecs(welderLv);
+      const bloodPact = p.modules.includes('blood_pact');
+      es.welderOrbitAngle += dtReal * (es.welderBeamTimer > 0 ? 1.15 : 2.1);
+      const orbitDist = es.welderBeamTimer > 0 ? 31 : 39;
+      const goalX = p.x + Math.cos(es.welderOrbitAngle) * orbitDist;
+      const goalY = p.y + Math.sin(es.welderOrbitAngle) * orbitDist;
+      if (!es.welderInitialized) {
+        es.welderX = goalX;
+        es.welderY = goalY;
+        es.welderInitialized = true;
+      } else {
+        const k = Math.min(1, dtReal * 10);
+        es.welderX += (goalX - es.welderX) * k;
+        es.welderY += (goalY - es.welderY) * k;
+      }
+
+      es.welderBeamTimer = Math.max(0, es.welderBeamTimer - dtReal);
+      es.welderSparkTimer = Math.max(0, es.welderSparkTimer - dtReal);
+      const weldSpeedMult = (p.inStillpoint ? 1.5 : 1) * (bloodPact ? 1.3 : 1);
+      es.welderNoHitTimer += dtReal * weldSpeedMult;
+
+      let activelyWelding = false;
+      if (!bloodPact && p.maxShield > 0 && p.shield < p.maxShield && es.welderNoHitTimer >= 1.5) {
+        p.shield = Math.min(p.maxShield, p.shield + specs.shieldPerSec * dtWorld);
+        es.welderBeamTimer = Math.max(es.welderBeamTimer, 0.16);
+        activelyWelding = true;
+      }
+      if (p.hp < p.maxHp && es.welderNoHitTimer >= specs.weldInterval) {
+        es.welderNoHitTimer = 1.5;
+        const healed = this.healPlayer(specs.hpHeal);
+        if (healed > 0) {
+          es.welderBeamTimer = 0.65;
+          activelyWelding = true;
+          this.particles.burst(p.x, p.y, '#68d68a', 7, 35, 115, 2.0, 0.28);
+          this.particles.burst(p.x, p.y, '#fff2b0', 4, 45, 130, 1.8, 0.22);
+          this.particles.callout(p.x, p.y - 32, `+${healed} WELD`, '#68d68a', 0.9, 0.72);
+        }
+      }
+      if (activelyWelding && es.welderSparkTimer <= 0) {
+        es.welderSparkTimer = 0.18;
+        this.particles.burst(
+          p.x + (es.welderX - p.x) * 0.35,
+          p.y + (es.welderY - p.y) * 0.35,
+          '#9ef7d4',
+          2,
+          25,
+          80,
+          1.6,
+          0.18
+        );
+      }
+
+      const desiredAng =
+        es.welderBeamTimer > 0
+          ? Math.atan2(p.y - es.welderY, p.x - es.welderX)
+          : es.welderOrbitAngle + Math.PI / 2;
+      es.welderAngle += this.normalizeAngleDiff(desiredAng - es.welderAngle) * Math.min(1, dtReal * 14);
     }
   }
 
@@ -2975,16 +3412,29 @@ export class StillpointGame {
     const p = this.player;
     const hurtR = p.inStillpoint ? 4.5 : 8.0;
     const grazeR = p.grazeRadius;
+    const hasDeflectAura = p.inStillpoint && p.relics.includes('ricochet_aura');
+    const jammerLv = getEquipmentLevel(p, 'ecm_jammer');
+    const jammerSpecs = jammerLv > 0 ? getEcmJammerSpecs(jammerLv) : null;
+    const jammerR = jammerSpecs ? jammerSpecs.radius * (p.inStillpoint ? 1.22 : 1) : 0;
+    const jammerR2 = jammerR * jammerR;
+    const aegisLv = getEquipmentLevel(p, 'aegis_projector');
+    const aegisSpecs = aegisLv > 0 ? getAegisSpecs(aegisLv) : null;
+    const aegisHalfArc = aegisSpecs ? aegisSpecs.halfArcRad + (p.inStillpoint ? 0.22 : 0) : 0;
 
     for (let i = this.enemyBullets.length - 1; i >= 0; i--) {
+      if (this.phase !== 'playing') break;
       if (i >= this.enemyBullets.length) i = this.enemyBullets.length - 1;
       if (i < 0) break;
       const b = this.enemyBullets[i];
       if (!b) continue;
 
-      const hasDeflectAura = p.inStillpoint && p.relics.includes('ricochet_aura');
-      const bulletDt =
-        hasDeflectAura && (b.x - p.x) ** 2 + (b.y - p.y) ** 2 <= 96 * 96 ? dtWorld * 0.5 : dtWorld;
+      const preDx = b.x - p.x;
+      const preDy = b.y - p.y;
+      const preD2 = preDx * preDx + preDy * preDy;
+      let speedScale = 1;
+      if (hasDeflectAura && preD2 <= 96 * 96) speedScale *= 0.5;
+      if (jammerSpecs && preD2 <= jammerR2) speedScale *= 1 - jammerSpecs.bulletSlow;
+      const bulletDt = dtWorld * Math.max(0.36, speedScale);
       b.age += dtWorld;
       b.x += b.vx * bulletDt;
       b.y += b.vy * bulletDt;
@@ -3005,12 +3455,44 @@ export class StillpointGame {
       }
       if (soaked) continue;
 
+      // Holo-Decoys draw enemy fire & soak bullets up to capacity!
+      for (const hd of this.holoDecoys) {
+        if (hd.soakLeft > 0 && (b.x - hd.x) ** 2 + (b.y - hd.y) ** 2 <= 30 * 30) {
+          hd.soakLeft--;
+          hd.hitFlash = 1;
+          this.particles.burst(b.x, b.y, '#a985f5', 4, 35, 110, 1.9, 0.2);
+          this.enemyBullets.splice(i, 1);
+          soaked = true;
+          break;
+        }
+      }
+      if (soaked) continue;
+
       const dx = b.x - p.x;
       const dy = b.y - p.y;
       const d2 = dx * dx + dy * dy;
       if (d2 > 760 * 760) {
         this.enemyBullets.splice(i, 1);
         continue;
+      }
+
+      // Aegis Buckler directional front shield arc absorbs bullets ahead of the ship!
+      if (aegisSpecs && p.equipState.aegisCharges > 0 && d2 >= 14 * 14 && d2 <= 42 * 42) {
+        const bAng = Math.atan2(dy, dx);
+        const diff = Math.abs(this.normalizeAngleDiff(bAng - p.equipState.aegisAngle));
+        if (diff <= aegisHalfArc) {
+          p.equipState.aegisCharges--;
+          p.equipState.aegisHitFlash = 1;
+          this.enemyBullets.splice(i, 1);
+          this.particles.burst(b.x, b.y, '#62c4ff', 6, 45, 140, 2.2, 0.24);
+          this.particles.ripple(b.x, b.y, 24, 5, '#b8e8ff', 0.18);
+          if (p.inStillpoint) {
+            p.kineticCharge = Math.min(p.maxKineticCharge, p.kineticCharge + 3);
+          }
+          sound.playShieldBlock();
+          bridge.haptic('light');
+          continue;
+        }
       }
 
       const hitDist = hurtR + b.radius * 0.72;
@@ -3228,7 +3710,8 @@ export class StillpointGame {
       if (!pk) continue;
 
       pk.age += dtWorld;
-      if (pk.age > 34) {
+      const maxPickupAge = pk.kind === 'drop_pod' ? 75 : 34;
+      if (pk.age > maxPickupAge) {
         this.pickups.splice(i, 1);
         continue;
       }
@@ -3237,7 +3720,7 @@ export class StillpointGame {
       const dy = p.y - pk.y;
       const d2 = dx * dx + dy * dy;
 
-      if (d2 <= pullR2 && pk.kind !== 'chest') pk.magnetized = true;
+      if (d2 <= pullR2 && pk.kind !== 'chest' && pk.kind !== 'drop_pod') pk.magnetized = true;
 
       if (pk.magnetized) {
         const d = Math.sqrt(d2) || 1;
@@ -3248,7 +3731,8 @@ export class StillpointGame {
         pk.y += (dy / d) * spd * dtMove;
       }
 
-      if (d2 <= 24 * 24) {
+      const collectR = pk.kind === 'drop_pod' ? 28 : 24;
+      if (d2 <= collectR * collectR) {
         this.pickups.splice(i, 1);
         this.collectPickup(pk);
       }
@@ -3257,8 +3741,13 @@ export class StillpointGame {
 
   private collectPickup(pk: Pickup): void {
     const p = this.player;
+    if (pk.kind === 'drop_pod') {
+      this.particles.ripple(pk.x, pk.y, 140, 12, '#52d6e8', 0.42);
+      this.openUpgradeDraft('pod');
+      return;
+    }
     if (pk.kind === 'chest') {
-      this.openUpgradeDraft(true);
+      this.openUpgradeDraft('chest');
       return;
     }
     if (pk.kind === 'heal') {
@@ -3341,12 +3830,12 @@ export class StillpointGame {
           this.particles.callout(p.x, p.y - 30, `+${healed} HP`, '#8ee06c', 0.9, 0.65);
         }
       }
-      this.openUpgradeDraft(false);
+      this.openUpgradeDraft('level');
     }
   }
 
-  private openUpgradeDraft(isBossChest: boolean): void {
-    this.pendingBossDraft = isBossChest;
+  private openUpgradeDraft(kind: DraftKind): void {
+    this.pendingDraftKind = kind;
     this.phase = 'levelup';
     this.input.setEnabled(false);
     this.player.inStillpoint = false;
@@ -3356,7 +3845,10 @@ export class StillpointGame {
     sound.playLevelUp();
     bridge.haptic('medium');
     const choiceCount = this.player.modules.includes('risk_strict') ? 2 : 3;
-    this.currentChoices = generateUpgradeChoices(this.player, choiceCount, isBossChest, this.vesselId);
+    this.currentChoices =
+      kind === 'pod'
+        ? generateDropPodChoices(this.player, choiceCount)
+        : generateUpgradeChoices(this.player, choiceCount, kind === 'chest', this.vesselId);
     this.callbacks.onPhaseChange('levelup', this.currentChoices);
     this.emitHud();
   }
@@ -3416,6 +3908,10 @@ export class StillpointGame {
     const gildedDelta = p.relics.includes('golden_greed')
       ? Math.min(0.55, Math.floor(this.stats.shardsEarned / 12) * 0.01)
       : 0;
+    const paintedSpecs =
+      enemy.paintedTimer && enemy.paintedTimer > 0 && enemy.paintedLevel
+        ? getTargetPainterSpecs(enemy.paintedLevel)
+        : null;
     const condScale = Math.max(
       0.65,
       1 +
@@ -3423,6 +3919,7 @@ export class StillpointGame {
         (enemy.burnTimer && enemy.burnTimer > 0 ? 0.15 : 0) +
         (enemy.chillTimer && enemy.chillTimer > 0 ? p.slowDmgMult - 1 : 0) +
         (enemy.catalystMark && enemy.catalystMark > 0 ? 0.25 : 0) +
+        (paintedSpecs ? paintedSpecs.dmgBonus : 0) +
         rangeDelta +
         redlineDelta +
         gildedDelta
@@ -3451,9 +3948,10 @@ export class StillpointGame {
     let didCrit = alreadyCrit ? isCrit : false;
     let critScale = 1;
     if (!alreadyCrit && !isDot) {
+      const effCrit = Math.min(1, p.critChance + (paintedSpecs ? paintedSpecs.critBonus : 0));
       const rolledCrit =
         (sourceKey !== 'core' && this.coreId === 'overclock' && p.inStillpoint && p.coreActiveThisHold) ||
-        Math.random() < p.critChance;
+        Math.random() < effCrit;
       if (rolledCrit) {
         didCrit = true;
         critScale = p.critMult;
@@ -3772,7 +4270,7 @@ export class StillpointGame {
           pierce: 2,
           age: 0,
           maxAge: 0.65,
-          color: '#ff6a26',
+          color: '#5ce8ff',
           homing: 0,
           hitSet: new Set([enemy.id])
         });
@@ -3947,7 +4445,7 @@ export class StillpointGame {
 
     persistMetaSave(this.save);
     this.checkAndToastMilestones();
-    this.openUpgradeDraft(true);
+    this.openUpgradeDraft('chest');
   }
 
   private damagePlayer(
@@ -3978,6 +4476,7 @@ export class StillpointGame {
     p.hitFlash = 1;
     p.grazeCombo = 0;
     p.kineticShieldDelay = 4.0;
+    p.equipState.welderNoHitTimer = 0;
 
     // Kinetic Barrier overshield absorbs hits first!
     if (p.kineticOvershield > 0) {
@@ -4253,6 +4752,7 @@ export class StillpointGame {
       enemyBullets: this.enemyBullets,
       lasers: this.lasers,
       nodes: this.nodes,
+      holoDecoys: this.holoDecoys,
       enclosure: this.enclosure,
       particles: this.particles,
       elapsed: this.stats.elapsed,
@@ -4318,9 +4818,11 @@ export class StillpointGame {
       stalled: this.player.stallTimer > 0,
       weapons: this.player.weapons,
       passives: this.player.passives,
+      equipment: this.player.equipment,
       relics: this.player.relics,
       maxWeaponSlots: this.maxWeaponSlots,
       maxPassiveSlots: this.maxPassiveSlots,
+      maxEquipmentSlots: this.maxEquipmentSlots,
       boss: boss
         ? {
             name: boss.bossName ?? 'ANOMALY',
@@ -4370,6 +4872,7 @@ export class StillpointGame {
       hazards: this.hazards,
       nodes: this.nodes,
       decoys: this.decoys,
+      holoDecoys: this.holoDecoys,
       mines: this.mines,
       echoes: this.echoes,
       meteors: this.meteors,

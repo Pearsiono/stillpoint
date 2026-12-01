@@ -1,3 +1,4 @@
+import { getAegisSpecs, getEcmJammerSpecs, getEquipmentLevel } from '../data/equipment';
 import { SECTORS } from '../data/sectors';
 import { resolveSkinColors, SKINS } from '../data/skins';
 import { PACTS } from '../data/upgrades';
@@ -10,6 +11,7 @@ import {
   Enemy,
   EnemyBullet,
   HazardZone,
+  HoloDecoy,
   InputSnapshot,
   LaserBeam,
   MeteorStrike,
@@ -60,6 +62,7 @@ export interface RenderState {
   hazards: HazardZone[];
   nodes: WorldNode[];
   decoys: BlinkDecoy[];
+  holoDecoys: HoloDecoy[];
   mines: WakeMine[];
   echoes: PhaseEcho[];
   meteors: MeteorStrike[];
@@ -160,6 +163,7 @@ export class WastelandRenderer {
         this.drawBossEnclosure(ctx, state.enclosure, state.realTime);
       }
       this.drawHazards(ctx, state.hazards, state.realTime);
+      this.drawShipEquipmentUnderlay(ctx, state);
       this.drawMeteorsAndDecoys(ctx, state);
       this.drawPylons(ctx, state.pylons, state.enemies, state.realTime);
       this.drawPickups(ctx, state.pickups, state.realTime);
@@ -167,6 +171,7 @@ export class WastelandRenderer {
       this.drawPlayer(ctx, state, skin);
       this.drawOrbitalWeapons(ctx, state);
       this.drawEnemies(ctx, state.enemies, state.realTime);
+      this.drawShipEquipmentOverlay(ctx, state);
       if (state.player.missileLocks.length > 0) {
         this.drawMissileLockReticles(ctx, state);
       }
@@ -849,11 +854,11 @@ export class WastelandRenderer {
         ctx.restore();
       }
 
-      // Armed glowing core pulse
+      // Armed glowing core pulse (friendly warm amber-gold, distinct from hostile red shots)
       if (m.armed) {
         ctx.globalCompositeOperation = 'lighter';
-        ctx.globalAlpha = 0.3 + blink * 0.35;
-        ctx.drawImage(sprites.get('glow_coral'), -15, -15, 30, 30);
+        ctx.globalAlpha = 0.28 + blink * 0.3;
+        ctx.drawImage(sprites.get('glow_gold'), -15, -15, 30, 30);
       }
       ctx.restore();
     }
@@ -963,6 +968,8 @@ export class WastelandRenderer {
     const medShadow = sprites.getShadow('pickup_medkit');
     const chestArt = sprites.getArt('pickup_relic_chest');
     const chestShadow = sprites.getShadow('pickup_relic_chest');
+    const podArt = sprites.getArt('pickup_drop_pod');
+    const podShadow = sprites.getShadow('pickup_drop_pod');
     const magArt = sprites.getArt('pickup_magnet');
     const magShadow = sprites.getShadow('pickup_magnet');
     const cellArt = sprites.getArt('pickup_xp_cell');
@@ -970,6 +977,49 @@ export class WastelandRenderer {
 
     for (const p of pickups) {
       const bob = Math.sin(realTime * 5.5 + p.id) * 1.8;
+      if (p.kind === 'drop_pod') {
+        const pulse = 0.5 + 0.5 * Math.sin(realTime * 6.5 + p.id);
+        const dropSettle = p.age < 0.32 ? (1 - p.age / 0.32) * -18 : 0;
+        const py = p.y + bob * 0.7 + dropSettle;
+        ctx.save();
+        // Grounded cyan/gold tactical drop-zone telemetry beacon ring
+        ctx.strokeStyle = `rgba(82, 214, 232, ${0.38 + pulse * 0.32})`;
+        ctx.lineWidth = 1.8;
+        ctx.setLineDash([7, 5]);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 26 + pulse * 3.5, realTime * 1.4, realTime * 1.4 + Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.strokeStyle = 'rgba(240, 184, 78, 0.55)';
+        ctx.lineWidth = 1.4;
+        for (let k = 0; k < 4; k++) {
+          const a = realTime * 0.9 + (k * Math.PI) / 2;
+          const rIn = 21;
+          const rOut = 27;
+          ctx.beginPath();
+          ctx.moveTo(p.x + Math.cos(a) * rIn, p.y + Math.sin(a) * rIn);
+          ctx.lineTo(p.x + Math.cos(a) * rOut, p.y + Math.sin(a) * rOut);
+          ctx.stroke();
+        }
+
+        ctx.globalAlpha = 0.42 + pulse * 0.22;
+        ctx.drawImage(sprites.get('glow_cyan'), p.x - 30, py - 30, 60, 60);
+        ctx.globalAlpha = 1;
+
+        if (podShadow) {
+          ctx.globalAlpha = 0.72;
+          ctx.drawImage(podShadow, p.x - 19, p.y - 13, 42, 42);
+          ctx.globalAlpha = 1;
+        }
+        if (podArt) {
+          ctx.drawImage(podArt, p.x - 21, py - 21, 42, 42);
+        } else {
+          ctx.drawImage(sprites.get('pickup_chest'), p.x - 18, py - 18, 36, 36);
+        }
+        ctx.restore();
+        continue;
+      }
       if (p.kind === 'heal' && medArt) {
         if (medShadow) ctx.drawImage(medShadow, p.x - 14, p.y - 11 + bob, 32, 32);
         ctx.drawImage(medArt, p.x - 16, p.y - 16 + bob, 32, 32);
@@ -1946,8 +1996,14 @@ export class WastelandRenderer {
           ctx.restore();
         }
         ctx.globalCompositeOperation = 'lighter';
-        ctx.globalAlpha = 0.25 + pulse * 0.32;
-        ctx.drawImage(sprites.get('glow_coral'), -sz * 0.55, -sz * 0.55, sz * 1.1, sz * 1.1);
+        ctx.globalAlpha = 0.24 + pulse * 0.3;
+        ctx.drawImage(
+          sprites.get(b.evolved ? 'glow_gold' : 'glow_cyan'),
+          -sz * 0.55,
+          -sz * 0.55,
+          sz * 1.1,
+          sz * 1.1
+        );
         ctx.restore();
         continue;
       }
@@ -2018,25 +2074,40 @@ export class WastelandRenderer {
       }
 
       if (b.kind === 'frost_bolt' || b.kind === 'shrapnel') {
-        // Sharp metallic/cryo tracer splinter with hot trailing streak
+        // Sharp cool-spectrum friendly tracer splinter with clean cyan-tinted wake (never confused with enemy red shots)
         const ang = Math.atan2(b.vy, b.vx);
         ctx.save();
         ctx.translate(b.x, b.y);
         ctx.rotate(ang);
+        const streak = ctx.createLinearGradient(-19, 0, 8, 0);
+        streak.addColorStop(0, 'rgba(92, 232, 255, 0)');
+        streak.addColorStop(0.65, b.color);
+        streak.addColorStop(1, '#ffffff');
+        ctx.strokeStyle = streak;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(-19, 0);
+        ctx.lineTo(7, 0);
+        ctx.stroke();
+
         ctx.fillStyle = b.color;
+        ctx.strokeStyle = '#07222c';
+        ctx.lineWidth = 1.1;
         ctx.beginPath();
         ctx.moveTo(11, 0);
         ctx.lineTo(1, -3.2);
-        ctx.lineTo(-10, 0);
+        ctx.lineTo(-9, 0);
         ctx.lineTo(1, 3.2);
         ctx.closePath();
         ctx.fill();
+        ctx.stroke();
+
         ctx.fillStyle = '#ffffff';
         ctx.beginPath();
-        ctx.moveTo(8, 0);
-        ctx.lineTo(1, -1.2);
+        ctx.moveTo(8.5, 0);
+        ctx.lineTo(1.5, -1.2);
         ctx.lineTo(-4, 0);
-        ctx.lineTo(1, 1.2);
+        ctx.lineTo(1.5, 1.2);
         ctx.closePath();
         ctx.fill();
         ctx.restore();
@@ -2310,6 +2381,384 @@ export class WastelandRenderer {
     void skin;
   }
 
+  private drawShipEquipmentUnderlay(ctx: CanvasRenderingContext2D, state: RenderState): void {
+    const p = state.player;
+    const es = p.equipState;
+
+    // 1. ECM Jammer radar interference zone & sweep pulse
+    const jammerLv = getEquipmentLevel(p, 'ecm_jammer');
+    if (jammerLv > 0) {
+      const specs = getEcmJammerSpecs(jammerLv);
+      const r = specs.radius * (p.inStillpoint ? 1.22 : 1);
+      ctx.save();
+      ctx.translate(p.x, p.y);
+
+      const fillG = ctx.createRadialGradient(0, 0, r * 0.25, 0, 0, r);
+      fillG.addColorStop(0, 'rgba(92, 146, 255, 0.01)');
+      fillG.addColorStop(0.85, 'rgba(92, 146, 255, 0.06)');
+      fillG.addColorStop(1, 'rgba(123, 156, 245, 0.14)');
+      ctx.fillStyle = fillG;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Perimeter dashed ECM ring
+      ctx.strokeStyle = 'rgba(123, 156, 245, 0.34)';
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([8, 6]);
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Expanding sonar sweep pulse
+      const pulseR = 22 + es.jammerPulsePhase * (r - 22);
+      ctx.strokeStyle = `rgba(128, 184, 255, ${(1 - es.jammerPulsePhase) * 0.42})`;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(0, 0, pulseR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Subtle radar sweep wedge line
+      ctx.strokeStyle = 'rgba(130, 196, 255, 0.28)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(es.jammerAngle) * r, Math.sin(es.jammerAngle) * r);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 2. Holo-Decoy shimmering ship projections (draw aggro & soak enemy shots)
+    if (state.holoDecoys.length > 0) {
+      const shipArt = sprites.getArt(`ship_${state.vesselId}`);
+      for (const hd of state.holoDecoys) {
+        const remainTime = Math.max(0, 1 - hd.age / Math.max(0.01, hd.maxAge));
+        const remainSoak = hd.soakLeft / Math.max(1, hd.soakMax);
+        const flicker = 0.78 + 0.22 * Math.sin(state.realTime * 28 + hd.id * 3);
+        const fade = Math.min(1, remainTime * 3.5);
+        ctx.save();
+        ctx.translate(hd.x, hd.y);
+
+        // Outer decoy soak ring
+        ctx.strokeStyle = 'rgba(169, 133, 245, 0.22)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, 27, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = hd.hitFlash > 0.2 ? '#ffffff' : '#8bf0ff';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.arc(0, 0, 27, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(remainTime, remainSoak));
+        ctx.stroke();
+
+        // Holographic base glow
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = (0.36 + hd.hitFlash * 0.4) * fade;
+        ctx.drawImage(sprites.get('glow_magenta'), -30, -30, 60, 60);
+        ctx.drawImage(sprites.get('glow_cyan'), -22, -22, 44, 44);
+
+        // Shimmering hologram copy of the player's vessel
+        if (shipArt) {
+          ctx.save();
+          ctx.rotate(p.facingAngle + Math.PI / 2);
+          ctx.globalAlpha = (0.58 * flicker + hd.hitFlash * 0.35) * fade;
+          ctx.drawImage(shipArt, -20, -20, 40, 40);
+          ctx.restore();
+        }
+
+        // Crisp holographic scanlines across the decoy silhouette
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.strokeStyle = `rgba(148, 242, 255, ${(0.45 + hd.hitFlash * 0.4) * fade})`;
+        ctx.lineWidth = 1.2;
+        const scanOff = (state.realTime * 24) % 6;
+        for (let sy = -15 + scanOff; sy <= 15; sy += 6) {
+          ctx.beginPath();
+          ctx.moveTo(-14, sy);
+          ctx.lineTo(14, sy);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
+  }
+
+  private drawShipEquipmentOverlay(ctx: CanvasRenderingContext2D, state: RenderState): void {
+    const p = state.player;
+    const es = p.equipState;
+    const f = p.facingAngle;
+    const cosF = Math.cos(f);
+    const sinF = Math.sin(f);
+
+    // 1. Target Painter laser beam + target lock reticles + starboard gimbal turret
+    const painterLv = getEquipmentLevel(p, 'target_painter');
+    if (painterLv > 0) {
+      const mountX = p.x - cosF * 7 - sinF * 14;
+      const mountY = p.y - sinF * 7 + cosF * 14;
+
+      // Dashed amber-gold designator laser beams & rotating lock-on brackets on painted enemies
+      for (const eid of es.paintedEnemyIds) {
+        const t = state.enemies.find((e) => e.id === eid && e.hp > 0);
+        if (!t) continue;
+
+        ctx.save();
+        ctx.strokeStyle = 'rgba(240, 184, 78, 0.48)';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([7, 5]);
+        ctx.beginPath();
+        ctx.moveTo(mountX + Math.cos(es.painterAngle) * 10, mountY + Math.sin(es.painterAngle) * 10);
+        ctx.lineTo(t.x, t.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Rotating tactical diamond lock reticle on painted target
+        const r = t.radius + 9 + Math.sin(state.realTime * 11) * 1.5;
+        ctx.translate(t.x, t.y);
+        ctx.rotate(state.realTime * 1.9);
+        ctx.strokeStyle = '#f6c453';
+        ctx.lineWidth = 2.1;
+        for (let k = 0; k < 4; k++) {
+          ctx.rotate(Math.PI / 2);
+          ctx.beginPath();
+          ctx.moveTo(r - 6, -r);
+          ctx.lineTo(r, -r);
+          ctx.lineTo(r, -r + 6);
+          ctx.stroke();
+        }
+        // Center laser dot
+        ctx.fillStyle = '#fff1b8';
+        ctx.beginPath();
+        ctx.arc(0, 0, 2.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Painted Metal-Slug Target Painter gimbal sprite mounted on starboard hardpoint
+      const painterArt = sprites.getArt('deploy_aux_painter');
+      const painterShadow = sprites.getShadow('deploy_aux_painter');
+      const rot = es.painterAngle + Math.PI / 2;
+      const sz = 21;
+      ctx.save();
+      ctx.translate(mountX, mountY);
+      if (painterShadow) {
+        ctx.save();
+        ctx.translate(2.5, 4);
+        ctx.rotate(rot);
+        ctx.globalAlpha = 0.55;
+        ctx.drawImage(painterShadow, -sz / 2, -sz / 2, sz, sz);
+        ctx.restore();
+      }
+      ctx.rotate(rot);
+      if (painterArt) {
+        ctx.drawImage(painterArt, -sz / 2, -sz / 2, sz, sz);
+      }
+      ctx.restore();
+    }
+
+    // 2. CIWS Phalanx rotary point-defense turret on port hardpoint + intercept tracer
+    const ciwsLv = getEquipmentLevel(p, 'ciws_turret');
+    if (ciwsLv > 0) {
+      if (es.ciwsTracer && es.ciwsTracer.timer > 0) {
+        const a = Math.min(1, es.ciwsTracer.timer / 0.11);
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle = `rgba(82, 214, 232, ${a * 0.85})`;
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.moveTo(es.ciwsTracer.x1, es.ciwsTracer.y1);
+        ctx.lineTo(es.ciwsTracer.x2, es.ciwsTracer.y2);
+        ctx.stroke();
+
+        ctx.strokeStyle = `rgba(255, 250, 224, ${a})`;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(es.ciwsTracer.x1, es.ciwsTracer.y1);
+        ctx.lineTo(es.ciwsTracer.x2, es.ciwsTracer.y2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      const mountX = p.x - cosF * 7 + sinF * 14;
+      const mountY = p.y - sinF * 7 - cosF * 14;
+      const ciwsArt = sprites.getArt('deploy_aux_ciws');
+      const ciwsShadow = sprites.getShadow('deploy_aux_ciws');
+      const rot = es.ciwsAngle + Math.PI / 2;
+      const sz = 23;
+      const kick = es.ciwsRecoil * 2.5;
+      ctx.save();
+      ctx.translate(mountX, mountY);
+      if (ciwsShadow) {
+        ctx.save();
+        ctx.translate(2.5, 4);
+        ctx.rotate(rot);
+        ctx.globalAlpha = 0.55;
+        ctx.drawImage(ciwsShadow, -sz / 2, -sz / 2, sz, sz);
+        ctx.restore();
+      }
+      ctx.rotate(rot);
+      ctx.translate(0, kick);
+      if (ciwsArt) {
+        ctx.drawImage(ciwsArt, -sz / 2, -sz / 2, sz, sz);
+      }
+      if (es.ciwsMuzzleFlash > 0.08) {
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = es.ciwsMuzzleFlash * 0.95;
+        ctx.fillStyle = '#fff3b8';
+        ctx.beginPath();
+        ctx.arc(0, -sz * 0.48, 3.2 + es.ciwsMuzzleFlash * 3.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // 3. ECM Jammer Pod mounted aft of ship with rotating radar bar
+    const jammerLv = getEquipmentLevel(p, 'ecm_jammer');
+    if (jammerLv > 0) {
+      const mountX = p.x - cosF * 21;
+      const mountY = p.y - sinF * 21;
+      const jamArt = sprites.getArt('deploy_aux_jammer');
+      const jamShadow = sprites.getShadow('deploy_aux_jammer');
+      const sz = 22;
+      ctx.save();
+      ctx.translate(mountX, mountY);
+      if (jamShadow) {
+        ctx.save();
+        ctx.translate(2.5, 4);
+        ctx.rotate(es.jammerAngle);
+        ctx.globalAlpha = 0.55;
+        ctx.drawImage(jamShadow, -sz / 2, -sz / 2, sz, sz);
+        ctx.restore();
+      }
+      ctx.rotate(es.jammerAngle);
+      if (jamArt) {
+        ctx.drawImage(jamArt, -sz / 2, -sz / 2, sz, sz);
+      }
+      ctx.restore();
+    }
+
+    // 4. Aegis Buckler directional front energy shield arc + charge pips
+    const aegisLv = getEquipmentLevel(p, 'aegis_projector');
+    if (aegisLv > 0) {
+      const specs = getAegisSpecs(aegisLv);
+      const halfArc = specs.halfArcRad + (p.inStillpoint ? 0.22 : 0);
+      const arcR = 30;
+      const hasCharge = es.aegisCharges > 0;
+
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      if (hasCharge) {
+        // Outer luminous cyan glow arc
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle =
+          es.aegisHitFlash > 0.15
+            ? `rgba(255, 255, 255, ${0.75 + es.aegisHitFlash * 0.25})`
+            : 'rgba(98, 196, 255, 0.48)';
+        ctx.lineWidth = 7.5 + es.aegisHitFlash * 4;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(0, 0, arcR, es.aegisAngle - halfArc, es.aegisAngle + halfArc);
+        ctx.stroke();
+
+        // Crisp inner faceted shield rim
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.strokeStyle = es.aegisHitFlash > 0.15 ? '#ffffff' : '#9be8ff';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(0, 0, arcR, es.aegisAngle - halfArc, es.aegisAngle + halfArc);
+        ctx.stroke();
+      } else {
+        // Recharging dashed silhouette
+        const frac = Math.min(1, es.aegisRechargeTimer / Math.max(0.1, es.aegisRechargeDuration));
+        ctx.strokeStyle = 'rgba(98, 196, 255, 0.24)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.arc(0, 0, arcR, es.aegisAngle - halfArc, es.aegisAngle + halfArc);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.strokeStyle = 'rgba(130, 224, 255, 0.72)';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(0, 0, arcR, es.aegisAngle - halfArc * frac, es.aegisAngle + halfArc * frac);
+        ctx.stroke();
+      }
+
+      // Charge pips along outer edge of the buckler arc
+      for (let c = 0; c < es.aegisMaxCharges; c++) {
+        const frac = es.aegisMaxCharges === 1 ? 0 : (c / (es.aegisMaxCharges - 1) - 0.5) * 1.3;
+        const pa = es.aegisAngle + frac * halfArc;
+        const px = Math.cos(pa) * (arcR + 5.5);
+        const py = Math.sin(pa) * (arcR + 5.5);
+        ctx.fillStyle = c < es.aegisCharges ? '#b8f4ff' : 'rgba(98, 196, 255, 0.22)';
+        ctx.beginPath();
+        ctx.arc(px, py, c < es.aegisCharges ? 2.1 : 1.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // 5. Welder Drone escort bot + live welding spark beam onto player hull
+    const welderLv = getEquipmentLevel(p, 'repair_drone');
+    if (welderLv > 0 && es.welderInitialized) {
+      const wx = es.welderX;
+      const wy = es.welderY;
+      const rot = es.welderAngle + Math.PI / 2;
+      const sz = 25;
+
+      // Active welding arc beam from drone prongs to player ship
+      if (es.welderBeamTimer > 0) {
+        const flicker = 0.65 + 0.35 * Math.sin(state.realTime * 52);
+        const tipX = wx + Math.cos(es.welderAngle) * 11;
+        const tipY = wy + Math.sin(es.welderAngle) * 11;
+        const midX = (tipX + p.x) * 0.5 + (Math.random() - 0.5) * 5;
+        const midY = (tipY + p.y) * 0.5 + (Math.random() - 0.5) * 5;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle = `rgba(104, 214, 138, ${0.75 * flicker})`;
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.moveTo(tipX, tipY);
+        ctx.lineTo(midX, midY);
+        ctx.lineTo(p.x, p.y);
+        ctx.stroke();
+
+        ctx.strokeStyle = `rgba(255, 250, 200, ${0.95 * flicker})`;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(tipX, tipY);
+        ctx.lineTo(midX, midY);
+        ctx.lineTo(p.x, p.y);
+        ctx.stroke();
+
+        ctx.fillStyle = '#fff9d6';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 4.5 * flicker, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      const welderArt = sprites.getArt('deploy_aux_welder');
+      const welderShadow = sprites.getShadow('deploy_aux_welder');
+      ctx.save();
+      ctx.translate(wx, wy);
+      if (welderShadow) {
+        ctx.save();
+        ctx.translate(3, 5.5);
+        ctx.rotate(rot);
+        ctx.globalAlpha = 0.6;
+        ctx.drawImage(welderShadow, -sz / 2, -sz / 2, sz, sz);
+        ctx.restore();
+      }
+      ctx.rotate(rot);
+      if (welderArt) {
+        ctx.drawImage(welderArt, -sz / 2, -sz / 2, sz, sz);
+      }
+      ctx.restore();
+    }
+  }
+
   private drawOffscreenNodePips(
     ctx: CanvasRenderingContext2D,
     w: number,
@@ -2329,6 +2778,8 @@ export class WastelandRenderer {
     for (const pk of state.pickups) {
       if (pk.kind === 'chest') {
         targets.push({ x: pk.x, y: pk.y, color: '#e5b34c', big: true });
+      } else if (pk.kind === 'drop_pod') {
+        targets.push({ x: pk.x, y: pk.y, color: '#52d6e8', big: true });
       }
     }
     if (targets.length === 0) return;

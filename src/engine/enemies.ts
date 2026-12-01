@@ -1,4 +1,5 @@
 import { SECTORS } from '../data/sectors';
+import { getEcmJammerSpecs, getEquipmentLevel } from '../data/equipment';
 import { PACT_IDS } from '../data/upgrades';
 import {
   BossEnclosure,
@@ -6,6 +7,7 @@ import {
   EnemyBullet,
   EnemyBulletKind,
   EnemyKind,
+  HoloDecoy,
   LaserBeam,
   PlayerState,
   SectorId,
@@ -21,6 +23,7 @@ export interface EnemyWorldContext {
   enemyBullets: EnemyBullet[];
   lasers: LaserBeam[];
   nodes: WorldNode[];
+  holoDecoys: HoloDecoy[];
   enclosure: BossEnclosure;
   particles: ParticleSystem;
   elapsed: number;
@@ -450,12 +453,29 @@ function pickWaveEnemy(t: number, isElite: boolean, sectorId: SectorId): EnemyKi
 }
 
 export function updateEnemies(ctx: EnemyWorldContext, dtWorld: number): void {
-  const { player, enemies, enclosure } = ctx;
+  const { player, enemies, enclosure, holoDecoys } = ctx;
+  const jammerLv = getEquipmentLevel(player, 'ecm_jammer');
+  const jammerSpecs = jammerLv > 0 ? getEcmJammerSpecs(jammerLv) : null;
+  const jammerR = jammerSpecs ? jammerSpecs.radius * (player.inStillpoint ? 1.22 : 1) : 0;
+  const jammerR2 = jammerR * jammerR;
 
   for (const e of [...enemies]) {
     if (e.hp <= 0) continue;
     e.stateTimer += dtWorld;
-    e.fireTimer -= dtWorld;
+
+    const pdx = player.x - e.x;
+    const pdy = player.y - e.y;
+    const pDist2 = pdx * pdx + pdy * pdy;
+    const inJammer = jammerSpecs !== null && pDist2 <= jammerR2;
+    if (inJammer) {
+      e.jammedTimer = 0.25;
+    } else if (e.jammedTimer && e.jammedTimer > 0) {
+      e.jammedTimer = Math.max(0, e.jammedTimer - dtWorld);
+    }
+    const fireRateScale = inJammer && jammerSpecs
+      ? 1 - (e.isBoss ? jammerSpecs.fireSlow * 0.6 : jammerSpecs.fireSlow)
+      : 1;
+    e.fireTimer -= dtWorld * fireRateScale;
     if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dtWorld * 6);
     if (e.chillTimer && e.chillTimer > 0) {
       e.chillTimer = Math.max(0, e.chillTimer - dtWorld);
@@ -472,6 +492,10 @@ export function updateEnemies(ctx: EnemyWorldContext, dtWorld: number): void {
     if (e.catalystMark && e.catalystMark > 0) {
       e.catalystMark = Math.max(0, e.catalystMark - dtWorld);
     }
+    if (e.paintedTimer && e.paintedTimer > 0) {
+      e.paintedTimer = Math.max(0, e.paintedTimer - dtWorld);
+      if (e.paintedTimer <= 0) e.paintedLevel = 0;
+    }
     if (e.stunTimer && e.stunTimer > 0) {
       e.stunTimer = Math.max(0, e.stunTimer - dtWorld);
       if (!e.isBoss) {
@@ -483,8 +507,25 @@ export function updateEnemies(ctx: EnemyWorldContext, dtWorld: number): void {
     const chillMult = e.chillTimer && e.chillTimer > 0 ? Math.max(0.38, 1 - player.slowPower) : 1.0;
     const stepDt = dtWorld * chillMult;
 
-    const dx = player.x - e.x;
-    const dy = player.y - e.y;
+    // Holo-Decoy aggro pull: non-boss foes within 340px lock onto an active ship hologram instead of the player!
+    let aimX = player.x;
+    let aimY = player.y;
+    if (!e.isBoss && e.kind !== 'hauler' && holoDecoys.length > 0) {
+      let bestD2 = 340 * 340;
+      for (const hd of holoDecoys) {
+        const ddx = hd.x - e.x;
+        const ddy = hd.y - e.y;
+        const dd2 = ddx * ddx + ddy * ddy;
+        if (dd2 < bestD2) {
+          bestD2 = dd2;
+          aimX = hd.x;
+          aimY = hd.y;
+        }
+      }
+    }
+
+    const dx = aimX - e.x;
+    const dy = aimY - e.y;
     const dist = Math.hypot(dx, dy) || 1;
     const toPlayer = Math.atan2(dy, dx);
 
@@ -596,7 +637,8 @@ export function updateEnemies(ctx: EnemyWorldContext, dtWorld: number): void {
         e.vx = (dx / dist) * e.speed * factor;
         e.vy = (dy / dist) * e.speed * factor;
         if (e.telegraphTimer !== undefined && e.telegraphTimer > 0) {
-          e.telegraphTimer -= dtWorld;
+          const sniperSlow = jammerLv >= 3 && inJammer ? 0.65 : 1;
+          e.telegraphTimer -= dtWorld * sniperSlow;
           e.vx *= 0.2;
           e.vy *= 0.2;
           if (e.telegraphTimer <= 0 && e.telegraphAngle !== undefined) {

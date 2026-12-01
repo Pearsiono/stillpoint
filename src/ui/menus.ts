@@ -1,6 +1,7 @@
 import { sound } from '../audio';
 import { bridge } from '../bridge';
 import { CORE_ORDER, CORES, HEAT_MODS, HEAT_ORDER, RELICS } from '../data/builds';
+import { EQUIPMENT } from '../data/equipment';
 import {
   CRATE_KEY_COST,
   FINISHES,
@@ -64,12 +65,14 @@ import {
   CoatingRarity,
   CoreId,
   CrateDrop,
+  DraftKind,
   EffectItem,
   GamePhase,
   HeatId,
   LoadoutPresetIndex,
   MetaSave,
   ModuleId,
+  OwnedEquipment,
   OwnedPassive,
   OwnedWeapon,
   RelicId,
@@ -85,8 +88,10 @@ import {
   bossArtForSector,
   coreIconImg,
   crateArtUrl,
+  equipmentIconImg,
   passiveNumeral,
   rarityForCore,
+  rarityForEquipmentLevel,
   rarityForLevel,
   rarityForVessel,
   rarityForWeapon,
@@ -117,9 +122,11 @@ export interface PauseBuildInfo {
   grazes: number;
   weapons: OwnedWeapon[];
   passives: OwnedPassive[];
+  equipment: OwnedEquipment[];
   relics: RelicId[];
   maxWeaponSlots: number;
   maxPassiveSlots: number;
+  maxEquipmentSlots: number;
   damageMult: number;
   fireRateMult: number;
   critChance: number;
@@ -250,7 +257,7 @@ export class OverlayController {
       choices?: UpgradeChoice[];
       level?: number;
       rerolls?: number;
-      isBossChest?: boolean;
+      draftKind?: DraftKind;
       draftSlots?: DraftSlotContext;
       stats?: RunStats;
       pauseBuild?: PauseBuildInfo;
@@ -283,7 +290,7 @@ export class OverlayController {
         options?.choices ?? [],
         options?.level ?? 1,
         options?.rerolls ?? 0,
-        Boolean(options?.isBossChest),
+        options?.draftKind ?? 'level',
         options?.draftSlots
       );
       return;
@@ -1485,11 +1492,11 @@ export class OverlayController {
         ]
       },
       {
-        title: 'Weapons, Evolutions & Loadout',
+        title: 'Weapons, Ship Systems & Loadout',
         points: [
-          'Every run holds up to <strong>4 Weapons</strong> (2 with Twin-Slot Rig) and <strong>4 Stats</strong>, plus unlimited <strong>Relics</strong>. Raise a weapon to <strong>LV 5</strong> while holding its paired stat to forge an <strong>Evolved</strong> weapon.',
-          'Pause at any moment to inspect your active weapons, evolution pairs, stats, relics, and live combat stats.',
-          'Mix any <strong>Ship</strong>, <strong>Starting Weapon</strong>, and <strong>Core</strong> freely in the Hangar, tune a Pick-10 <strong>Loadout</strong>, and open cosmetic Crates in the <strong>Armory</strong>.'
+          'Every run holds up to <strong>4 Weapons</strong> (2 with Twin-Slot Rig), <strong>4 Stats</strong>, and <strong>2 Ship Systems (AUX)</strong>, plus unlimited <strong>Relics</strong>. Raise a weapon to <strong>LV 5</strong> with its paired stat to forge an <strong>Evolved</strong> weapon.',
+          'Watch for glowing cyan <strong>Tactical Drop Pods</strong> landing in the arena to mount and upgrade utility Ship Systems (CIWS point-defense, Target Painter, ECM Jammer, Aegis Buckler, Holo-Decoy, Welder Drone) up to <strong>LV 3</strong>.',
+          'Pause anytime to inspect your weapons, evolution pairs, stats, ship systems, and relics — or customize your Vessel, Core, and Pick-10 Loadout in the Hangar.'
         ]
       }
     ];
@@ -2691,10 +2698,10 @@ export class OverlayController {
     choices: UpgradeChoice[],
     level: number,
     rerolls: number,
-    isBossChest: boolean,
+    draftKind: DraftKind,
     slots?: DraftSlotContext
   ): void {
-    this.container.innerHTML = renderUpgradeDraftHtml(choices, level, rerolls, isBossChest, slots);
+    this.container.innerHTML = renderUpgradeDraftHtml(choices, level, rerolls, draftKind, slots);
     this.container.querySelectorAll<HTMLButtonElement>('[data-choice]').forEach((btn) => {
       btn.addEventListener('click', () => this.actions.onSelectUpgrade(btn.dataset.choice!));
     });
@@ -2754,6 +2761,36 @@ export class OverlayController {
         return '<span class="hud-slot empty-slot empty-passive" style="width:28px;height:28px" title="Empty stat slot"></span>';
       }).join('');
 
+      const auxRows = build.equipment
+        .map((eq) => {
+          const def = EQUIPMENT[eq.id];
+          return `
+            <div class="pause-weapon-row aux">
+              <span class="r-frame ${rarityForEquipmentLevel(eq.level)}" style="width:28px;height:28px">
+                ${equipmentIconImg(eq.id, 20)}
+                <span class="slot-lv">${eq.level}</span>
+              </span>
+              <div class="pause-weapon-info">
+                <div class="pause-weapon-name" style="color:#8be8f5">${def.name}</div>
+                <div class="pause-weapon-pair">${def.levelNotes[eq.level - 1] ?? def.shortDesc}</div>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+
+      const emptyAuxRows = Array.from(
+        { length: Math.max(0, build.maxEquipmentSlots - build.equipment.length) },
+        () => `
+          <div class="pause-weapon-row empty">
+            <span class="hud-slot empty-slot empty-aux" style="width:28px;height:28px"></span>
+            <div class="pause-weapon-info">
+              <div class="pause-weapon-name" style="color:var(--muted)">Empty system slot · Drop Pod</div>
+            </div>
+          </div>
+        `
+      ).join('');
+
       const relicRow =
         build.relics.length > 0
           ? `<div class="build-strip" style="padding:5px 0 0;border-bottom:none">
@@ -2782,6 +2819,8 @@ export class OverlayController {
           <div class="pause-weapon-list">${weaponRows}${emptyWeaponRows}</div>
           <div class="pause-slot-caption"><span>STATS</span><span>${build.passives.length}/${build.maxPassiveSlots}</span></div>
           <div class="pause-passive-strip">${passiveSockets}</div>
+          <div class="pause-slot-caption"><span style="color:#52d6e8">SHIP SYSTEMS (AUX)</span><span>${build.equipment.length}/${build.maxEquipmentSlots}</span></div>
+          <div class="pause-weapon-list">${auxRows}${emptyAuxRows}</div>
           ${relicRow}
         </div>
       `;

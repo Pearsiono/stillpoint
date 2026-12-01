@@ -112,9 +112,16 @@ class SpriteBank {
     this.loadArt('ord_scythe', './art/ord_scythe.png');
     this.loadArt('pickup_medkit', './art/pickup_medkit.png');
     this.loadArt('pickup_relic_chest', './art/pickup_relic_chest.png');
+    this.loadArt('pickup_drop_pod', './art/pickup_drop_pod.png');
     this.loadArt('pickup_magnet', './art/pickup_magnet.png');
     this.loadArt('pickup_xp_cell', './art/pickup_xp_cell.png', false);
     this.loadArt('icon_shard', './art/icon_shard.png', false);
+
+    // Ship Equipment (AUX) physical hardware sprites
+    this.loadArt('deploy_aux_ciws', './art/deploy_aux_ciws.png');
+    this.loadArt('deploy_aux_painter', './art/deploy_aux_painter.png');
+    this.loadArt('deploy_aux_jammer', './art/deploy_aux_jammer.png');
+    this.loadArt('deploy_aux_welder', './art/deploy_aux_welder.png');
 
     // 4-frame hand-painted volumetric military explosion sequence
     this.loadArt('fx_exp_0', './art/fx_exp_0.png', false);
@@ -163,6 +170,12 @@ class SpriteBank {
       './art/icon_core_singularity_lance.png',
       './art/icon_core_berserk.png',
       './art/icon_core_catalyst_surge.png',
+      './art/icon_aux_ciws.png',
+      './art/icon_aux_painter.png',
+      './art/icon_aux_jammer.png',
+      './art/icon_aux_aegis.png',
+      './art/icon_aux_decoy.png',
+      './art/icon_aux_welder.png',
       './art/icon_shield.png',
       './art/icon_shard.png'
     ]) {
