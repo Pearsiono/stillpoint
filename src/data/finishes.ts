@@ -228,8 +228,10 @@ export const ALL_ROLLABLE_FINISHES: FinishId[] = [
   ...ROLLABLE_FINISHES_BY_RARITY.contraband
 ];
 
-// Scarce economy: keys take multiple solid runs to earn
-export const CRATE_KEY_COST = 350;
+// Scarce prestige economy: keys are earned over multiple clears
+export const SALVAGE_KEY_COST = 1250;
+export const CLASSIFIED_KEY_COST = 2250;
+export const CRATE_KEY_COST = SALVAGE_KEY_COST;
 
 export const DUPLICATE_SHARD_VALUE: Record<CoatingRarity, number> = {
   milspec: 50,
@@ -1031,4 +1033,153 @@ export function getCoatingScrapValue(item: CoatingItem): number {
   const wearMult = item.floatVal < 0.07 ? 1.35 : item.floatVal < 0.15 ? 1.15 : 1.0;
   const strikerMult = item.striker ? 1.45 : 1.0;
   return Math.round(base * wearMult * strikerMult);
+}
+
+// ---------- EXACT SALVAGE-BASELINE "1 IN N" DROP ODDS ----------
+
+const SALVAGE_RARITY_PROB: Record<CoatingRarity, number> = {
+  milspec: 0.6,
+  restricted: 0.25,
+  classified: 0.105,
+  covert: 0.037,
+  contraband: 0.008
+};
+
+const COATING_KIND_PROB = 0.58;
+const EFFECT_KIND_PROB = 0.42;
+const STRIKER_BASELINE_PROB = 0.1;
+
+// Exact precomputed seed-table fractions across seeds 0..999
+let _chBlueGemProb = 0;
+let _chGoldGemProb = 0;
+let _fadeFullProb = 0;
+{
+  let blue = 0;
+  let gold = 0;
+  let fullFade = 0;
+  for (let s = 0; s < 1000; s++) {
+    const bp = getCaseHardenedBluePct(s);
+    if (bp >= 72) blue++;
+    else if (bp <= 18) gold++;
+    const fp = 80 + Math.round(((s * 37) % 101) * 0.2);
+    if (fp >= 97) fullFade++;
+  }
+  _chBlueGemProb = blue / 1000;
+  _chGoldGemProb = gold / 1000;
+  _fadeFullProb = fullFade / 1000;
+}
+
+function wearCdf(val: number, minF: number, maxF: number): number {
+  const span = Math.max(0.0001, maxF - minF);
+  const u = Math.max(0, Math.min(1, (val - minF) / span));
+  // Roll uses skewed = U^1.25 => P(float <= val) = u^(1 / 1.25) = u^0.8
+  return Math.pow(u, 0.8);
+}
+
+function computeWearProbability(floatVal: number, minF: number, maxF: number): number {
+  if (floatVal <= 0.0099 && minF <= 0.0099) {
+    return Math.max(0.0004, wearCdf(0.0099, minF, maxF));
+  }
+  if (floatVal >= 0.94 && maxF >= 0.94) {
+    return Math.max(0.0004, 1 - wearCdf(0.94, minF, maxF));
+  }
+  let gLo = 0.45;
+  let gHi = 1.0;
+  if (floatVal < 0.07) {
+    gLo = 0;
+    gHi = 0.07;
+  } else if (floatVal < 0.15) {
+    gLo = 0.07;
+    gHi = 0.15;
+  } else if (floatVal < 0.38) {
+    gLo = 0.15;
+    gHi = 0.38;
+  } else if (floatVal < 0.45) {
+    gLo = 0.38;
+    gHi = 0.45;
+  }
+  const lo = Math.max(minF, gLo);
+  const hi = Math.min(maxF, gHi);
+  if (hi <= lo) return 1;
+  return Math.max(0.002, wearCdf(hi, minF, maxF) - wearCdf(lo, minF, maxF));
+}
+
+export function computeCoatingOdds(item: CoatingItem): number {
+  if (item.finishId === 'factory_issue') return 1;
+  const def = FINISHES[item.finishId];
+  if (!def) return 1;
+
+  const rarityProb = SALVAGE_RARITY_PROB[def.rarity];
+  const poolLen = Math.max(1, ROLLABLE_FINISHES_BY_RARITY[def.rarity].length);
+  const poolProb = 1 / poolLen;
+  const wearProb = computeWearProbability(item.floatVal, def.minFloat, def.maxFloat);
+
+  let patternProb = 1;
+  const s = item.seed;
+  if (item.finishId === 'case_hardened') {
+    const bp = getCaseHardenedBluePct(s);
+    if (bp >= 72) patternProb = _chBlueGemProb;
+    else if (bp <= 18) patternProb = _chGoldGemProb;
+  } else if (item.finishId === 'fade') {
+    const fp = 80 + Math.round(((s * 37) % 101) * 0.2);
+    if (fp >= 97) patternProb = _fadeFullProb;
+  } else if (item.finishId === 'doppler') {
+    if (s >= 975) patternProb = 25 / 1000;
+    else if (s >= 940) patternProb = 35 / 1000;
+    else if (s >= 905) patternProb = 35 / 1000;
+  } else if (item.finishId === 'gamma_doppler') {
+    if (s >= 930) patternProb = 70 / 1000;
+  } else if (item.finishId === 'crimson_web') {
+    const m = s % 17;
+    if (m === 0) patternProb = 59 / 1000;
+    else if (m <= 3) patternProb = 177 / 1000;
+  } else if (item.finishId === 'blood_marble') {
+    if (s % 19 === 0) patternProb = 53 / 1000;
+  } else if (item.finishId === 'pearl_mother') {
+    if (s % 15 === 0) patternProb = 67 / 1000;
+  } else if (item.finishId === 'marble_fade') {
+    if (s % 23 === 0) patternProb = 44 / 1000;
+    else if (s % 9 === 0) patternProb = 112 / 1000;
+  }
+
+  const strikerProb = item.striker ? STRIKER_BASELINE_PROB : 1;
+  const p = rarityProb * COATING_KIND_PROB * poolProb * wearProb * patternProb * strikerProb;
+  return Math.max(2, Math.round(1 / Math.max(1e-9, p)));
+}
+
+export function computeEffectOdds(item: EffectItem): number {
+  if (isStarterEffect(item)) return 1;
+  const meta = getEffectMeta(item.slot, item.effectId);
+  const rarityProb = SALVAGE_RARITY_PROB[meta.rarity];
+  const poolLen = Math.max(1, ROLLABLE_EFFECTS_BY_RARITY[meta.rarity].length);
+  const poolProb = 1 / poolLen;
+  const wearProb = computeWearProbability(item.floatVal, meta.minFloat, meta.maxFloat);
+
+  let patternProb = 1;
+  const s = item.seed;
+  if (s >= 975) {
+    patternProb = 25 / 1000;
+  } else if (s >= 855) {
+    patternProb = 30 / 1000;
+  } else if (s % 29 === 0) {
+    patternProb = 30 / 1000;
+  } else if (item.effectId === 'prism_ribbon' && s % 11 === 0) {
+    patternProb = 78 / 1000;
+  }
+
+  const strikerProb = item.striker ? STRIKER_BASELINE_PROB : 1;
+  const p = rarityProb * EFFECT_KIND_PROB * poolProb * wearProb * patternProb * strikerProb;
+  return Math.max(2, Math.round(1 / Math.max(1e-9, p)));
+}
+
+export function formatOdds(n: number): string {
+  if (n <= 1) return 'Standard';
+  return `1 in ${n.toLocaleString()}`;
+}
+
+export function formatOddsCompact(n: number): string {
+  if (n <= 1) return 'STD';
+  if (n >= 1_000_000) return `1/${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 10_000) return `1/${Math.round(n / 1_000)}K`;
+  return `1/${n.toLocaleString()}`;
 }

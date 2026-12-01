@@ -3,8 +3,12 @@ import { bridge } from '../bridge';
 import { CORE_ORDER, CORES, HEAT_MODS, HEAT_ORDER, RELICS } from '../data/builds';
 import { EQUIPMENT } from '../data/equipment';
 import {
-  CRATE_KEY_COST,
+  CLASSIFIED_KEY_COST,
+  computeCoatingOdds,
+  computeEffectOdds,
   FINISHES,
+  formatOdds,
+  formatOddsCompact,
   getCoatingScrapValue,
   getEffectMeta,
   getEffectScrapValue,
@@ -13,7 +17,8 @@ import {
   isStarterEffect,
   RARITY_META,
   RARITY_NEXT,
-  rollCrateDrop
+  rollCrateDrop,
+  SALVAGE_KEY_COST
 } from '../data/finishes';
 import {
   BASE_LOADOUT_POINTS,
@@ -163,6 +168,8 @@ export class OverlayController {
   private armorySub: ArmorySub = 'crates';
   private fxFilter: FxFilter = 'all';
   private fxDemoMode: FxDemoMode = 'auto';
+  private lockerSort: 'tier' | 'odds' = 'tier';
+  private fxSort: 'tier' | 'odds' = 'tier';
   private browsingSectorIdx = 0;
   private settingsOpen = false;
   private newsOpen = false;
@@ -364,7 +371,10 @@ export class OverlayController {
       (id) => !activeMods.includes(id) && MODULES[id].points > 0 && MODULES[id].points <= budget.remaining
     );
     const totalCrates = this.save.standardCrates + this.save.relicCrates;
-    const canOpenCrate = totalCrates > 0 && this.save.keys > 0;
+    const totalKeys = this.save.keys + this.save.classifiedKeys;
+    const canOpenCrate =
+      (this.save.standardCrates > 0 && this.save.keys > 0) ||
+      (this.save.relicCrates > 0 && this.save.classifiedKeys > 0);
 
     const bodyHtml =
       this.tab === 'battle'
@@ -411,7 +421,7 @@ export class OverlayController {
             </div>
             <button class="key-readout" id="btn-top-keys" aria-label="Crate keys">
               ${svgIcon('key', 14, 'var(--gold)')}
-              <span>${this.save.keys}</span>
+              <span>${totalKeys}</span>
             </button>
             ${
               totalCrates > 0
@@ -539,6 +549,10 @@ export class OverlayController {
                   <img src="${bossArtForSector(secId)}" width="20" height="20" class="art-img" alt="" />
                 </div>
               </div>
+            </div>
+            <div class="chapter-mechanic">
+              <span class="chapter-mech-tag" style="color:${sector.accent}">${sector.mechanicName}</span>
+              <span class="chapter-mech-desc">${sector.mechanicDesc}</span>
             </div>
           </div>
 
@@ -759,22 +773,24 @@ export class OverlayController {
   }
 
   private buildCratesSubtab(): string {
-    const canBuyKey = this.save.shards >= CRATE_KEY_COST;
-    const hasKeys = this.save.keys > 0;
+    const canBuyStdKey = this.save.shards >= SALVAGE_KEY_COST;
+    const canBuyRelicKey = this.save.shards >= CLASSIFIED_KEY_COST;
+    const hasStdKeys = this.save.keys > 0;
+    const hasRelicKeys = this.save.classifiedKeys > 0;
 
     const stdLabel =
       this.save.standardCrates === 0
-        ? 'Earn from bosses, haulers, and trials'
-        : hasKeys
+        ? 'Earn from bosses & haulers'
+        : hasStdKeys
           ? `${svgIcon('key', 14, '#161108')}<span>Open</span>`
-          : 'Need 1 key';
+          : 'Need Salvage key';
 
     const relicLabel =
       this.save.relicCrates === 0
-        ? 'Earn from sector clears and hard trials'
-        : hasKeys
+        ? 'Earn from clears & trials'
+        : hasRelicKeys
           ? `${svgIcon('key', 14, '#1a0904')}<span>Open</span>`
-          : 'Need 1 key';
+          : 'Need Classified key';
 
     const boostRuns = this.save.crateBoostRunsLeft;
     const boostsLeftToday = getRemainingAdBoostsToday(this.save);
@@ -838,18 +854,15 @@ export class OverlayController {
     return `
       <div class="key-bar">
         <div class="key-bar-info">
-          ${svgIcon('key', 16, 'var(--gold)')}
-          <span class="key-bar-title">Crate keys</span>
-          <span class="key-bar-count">×${this.save.keys}</span>
+          ${svgIcon('key', 15, 'var(--gold)')}
+          <span class="key-bar-title">Keys</span>
+          <span class="key-bar-count">S ×${this.save.keys}</span>
+          <span style="color:var(--muted);font-size:11px">·</span>
+          <span class="key-bar-count" style="color:#f09543">C ×${this.save.classifiedKeys}</span>
         </div>
         <div class="key-bar-actions">
           <button class="icon-square" id="btn-crate-odds" style="width:32px;height:32px" aria-label="Crate drop odds">
             ${svgIcon('info', 15)}
-          </button>
-          <button class="buy-pill ${canBuyKey ? 'ready' : ''}" id="btn-buy-key" ${canBuyKey ? '' : 'disabled'}>
-            <span>Buy key</span>
-            ${artIconImg('shard', 12)}
-            <span>${CRATE_KEY_COST}</span>
           </button>
         </div>
       </div>
@@ -868,11 +881,22 @@ export class OverlayController {
                 </span>
               </div>
               <div class="ledger-sub">Rare drops from late bosses, sector clears, and haulers.</div>
+              <div class="crate-key-pill ${hasStdKeys ? 'has' : ''}">
+                ${svgIcon('key', 11, hasStdKeys ? 'var(--gold)' : 'var(--muted)')}
+                <span>Salvage keys: ×${this.save.keys}</span>
+              </div>
             </div>
           </div>
-          <button class="battle-btn ${this.save.standardCrates > 0 && !hasKeys ? 'need-key' : ''}" style="height:40px;font-size:14px" id="btn-open-std" ${this.save.standardCrates > 0 ? '' : 'disabled'}>
-            ${stdLabel}
-          </button>
+          <div class="crate-action-row">
+            <button class="battle-btn ${this.save.standardCrates > 0 && !hasStdKeys ? 'need-key' : ''}" style="height:40px;font-size:13.5px" id="btn-open-std" ${this.save.standardCrates > 0 ? '' : 'disabled'}>
+              ${stdLabel}
+            </button>
+            <button class="buy-pill ${canBuyStdKey ? 'ready' : ''}" style="height:40px;padding:0 11px" id="btn-buy-std-key" ${canBuyStdKey ? '' : 'disabled'}>
+              <span>Key</span>
+              ${artIconImg('shard', 12)}
+              <span>${SALVAGE_KEY_COST.toLocaleString()}</span>
+            </button>
+          </div>
         </div>
 
         <div class="crate-block">
@@ -888,11 +912,22 @@ export class OverlayController {
                 </span>
               </div>
               <div class="ledger-sub">High-modifier sector clears, no-hit bosses, and prestige trials.</div>
+              <div class="crate-key-pill ${hasRelicKeys ? 'has' : ''}">
+                ${svgIcon('key', 11, hasRelicKeys ? '#f09543' : 'var(--muted)')}
+                <span>Classified keys: ×${this.save.classifiedKeys}</span>
+              </div>
             </div>
           </div>
-          <button class="battle-btn rust-btn ${this.save.relicCrates > 0 && !hasKeys ? 'need-key' : ''}" style="height:40px;font-size:14px" id="btn-open-relic" ${this.save.relicCrates > 0 ? '' : 'disabled'}>
-            ${relicLabel}
-          </button>
+          <div class="crate-action-row">
+            <button class="battle-btn rust-btn ${this.save.relicCrates > 0 && !hasRelicKeys ? 'need-key' : ''}" style="height:40px;font-size:13.5px" id="btn-open-relic" ${this.save.relicCrates > 0 ? '' : 'disabled'}>
+              ${relicLabel}
+            </button>
+            <button class="buy-pill ${canBuyRelicKey ? 'ready' : ''}" style="height:40px;padding:0 11px" id="btn-buy-relic-key" ${canBuyRelicKey ? '' : 'disabled'}>
+              <span>Key</span>
+              ${artIconImg('shard', 12)}
+              <span>${CLASSIFIED_KEY_COST.toLocaleString()}</span>
+            </button>
+          </div>
         </div>
 
         ${boostHtml}
@@ -960,7 +995,7 @@ export class OverlayController {
           </div>
 
           <div class="odds-note">
-            Pool contains 20 pattern skins and 14 thruster or aura effects. Each drop rolls pattern #000 to #999, float wear FN to BS, and a 10% ST tracker chance (18% on Classified crates). Trade up 5 matching drops to craft the next tier.
+            Pool contains 20 pattern skins and 14 thruster or aura effects. Salvage keys cost ${SALVAGE_KEY_COST.toLocaleString()} shards; Classified keys cost ${CLASSIFIED_KEY_COST.toLocaleString()} shards. Every rolled drop displays its real "1 in N" Salvage-baseline rarity (factoring tier, float wear, rare pattern seed, and 10% ST tracker). Trade up 5 matching drops to craft the next tier.
           </div>
 
           <button class="ghost-btn" id="btn-close-odds">Done</button>
@@ -972,6 +1007,11 @@ export class OverlayController {
   private buildLockerSubtab(): string {
     const vesselId = this.save.selectedVessel;
     const sorted = [...this.save.coatings].sort((a, b) => {
+      if (this.lockerSort === 'odds') {
+        const oa = computeCoatingOdds(a);
+        const ob = computeCoatingOdds(b);
+        if (ob !== oa) return ob - oa;
+      }
       const ra = RARITY_META[FINISHES[a.finishId].rarity].order;
       const rb = RARITY_META[FINISHES[b.finishId].rarity].order;
       if (rb !== ra) return rb - ra;
@@ -998,6 +1038,7 @@ export class OverlayController {
         const def = FINISHES[item.finishId];
         const rar = RARITY_META[def.rarity];
         const wear = getWearGrade(item.floatVal);
+        const odds = computeCoatingOdds(item);
         const equipped = item.uid === this.save.equippedCoatingUid;
         const isStarter = item.finishId === 'factory_issue';
         const picked = this.forgeSelection.includes(item.uid);
@@ -1016,7 +1057,7 @@ export class OverlayController {
             </div>
             <canvas class="coated-canvas" width="96" height="96" style="width:62px;height:62px" data-vid="${vesselId}" data-cuid="${item.uid}"></canvas>
             <div class="coating-name" style="color:${rar.color}">${def.name}</div>
-            <div class="coating-seed">#${String(item.seed).padStart(3, '0')} ${item.floatVal.toFixed(2)}</div>
+            <div class="coating-seed">#${String(item.seed).padStart(3, '0')} · <span class="tile-odds ${odds >= 1000 ? 'hot' : ''}">${formatOddsCompact(odds)}</span></div>
           </button>
         `;
       })
@@ -1034,7 +1075,12 @@ export class OverlayController {
                </button>`
             : this.forgeMode
               ? `<div class="forge-slots" aria-label="Trade up slots">${slotsHtml}</div>`
-              : `<span class="ledger-sub mono">${this.save.coatings.length} owned</span>`
+              : `<div style="display:flex;align-items:center;gap:8px">
+                   <span class="ledger-sub mono">${this.save.coatings.length} owned</span>
+                   <button class="preset-pill ${this.lockerSort === 'odds' ? 'active' : ''}" id="btn-sort-locker">
+                     ${this.lockerSort === 'odds' ? 'Rarest' : 'Tier'}
+                   </button>
+                 </div>`
         }
       </div>
       <div class="locker-grid">${tiles}</div>
@@ -1050,6 +1096,11 @@ export class OverlayController {
     const filtered = this.save.effectItems
       .filter((e) => this.fxForgeMode || this.fxFilter === 'all' || e.slot === this.fxFilter)
       .sort((a, b) => {
+        if (this.fxSort === 'odds') {
+          const oa = computeEffectOdds(a);
+          const ob = computeEffectOdds(b);
+          if (ob !== oa) return ob - oa;
+        }
         const ra = RARITY_META[getEffectMeta(a.slot, a.effectId).rarity].order;
         const rb = RARITY_META[getEffectMeta(b.slot, b.effectId).rarity].order;
         if (rb !== ra) return rb - ra;
@@ -1077,6 +1128,7 @@ export class OverlayController {
         const meta = getEffectMeta(item.slot, item.effectId);
         const rar = RARITY_META[meta.rarity];
         const wear = getWearGrade(item.floatVal);
+        const odds = computeEffectOdds(item);
         const equipped =
           (item.slot === 'trail' && item.uid === this.save.equippedTrailUid) ||
           (item.slot === 'aura' && item.uid === this.save.equippedAuraUid);
@@ -1098,7 +1150,7 @@ export class OverlayController {
             </div>
             <canvas width="96" height="96" style="width:62px;height:62px" data-fx-thumb="${item.uid}"></canvas>
             <div class="coating-name" style="color:${rar.color}">${meta.name}</div>
-            <div class="coating-seed">#${String(item.seed).padStart(3, '0')} ${item.floatVal.toFixed(2)}</div>
+            <div class="coating-seed">#${String(item.seed).padStart(3, '0')} · <span class="tile-odds ${odds >= 1000 ? 'hot' : ''}">${formatOddsCompact(odds)}</span></div>
           </button>
         `;
       })
@@ -1133,6 +1185,7 @@ export class OverlayController {
                    <button class="preset-pill ${this.fxFilter === 'all' ? 'active' : ''}" data-fxfilter="all">All</button>
                    <button class="preset-pill ${this.fxFilter === 'trail' ? 'active' : ''}" data-fxfilter="trail">Jet</button>
                    <button class="preset-pill ${this.fxFilter === 'aura' ? 'active' : ''}" data-fxfilter="aura">Aura</button>
+                   <button class="preset-pill ${this.fxSort === 'odds' ? 'active' : ''}" id="btn-sort-fx">${this.fxSort === 'odds' ? 'Rarest' : 'Tier'}</button>
                  </div>`
         }
       </div>
@@ -1200,6 +1253,8 @@ export class OverlayController {
       (item.slot === 'aura' && item.uid === this.save.equippedAuraUid);
     const starter = isStarterEffect(item);
     const scrapVal = getEffectScrapValue(item);
+    const odds = computeEffectOdds(item);
+    const oddsTier = odds >= 20000 ? 'mythic' : odds >= 2500 ? 'epic' : odds >= 500 ? 'rare' : '';
 
     return `
       <div class="modal-backdrop" id="inspect-fx-bg">
@@ -1214,6 +1269,11 @@ export class OverlayController {
           <div class="inspect-stage">
             <canvas class="fx-preview-canvas" id="inspect-fx-canvas" width="320" height="320" data-inspect-fx="${item.uid}"></canvas>
             ${item.specialTag ? `<span class="special-pill">${item.specialTag}</span>` : ''}
+          </div>
+
+          <div class="odds-hero-bar ${oddsTier}">
+            <span class="odds-hero-val" style="color:${odds >= 20000 ? 'var(--gold)' : rar.color}">${formatOdds(odds)}</span>
+            <span class="odds-hero-sub">${starter ? 'Default kit' : 'Drop rarity'}</span>
           </div>
 
           <div class="float-gauge">
@@ -1266,6 +1326,8 @@ export class OverlayController {
     const equipped = item.uid === this.save.equippedCoatingUid;
     const isStarter = item.finishId === 'factory_issue';
     const scrapVal = getCoatingScrapValue(item);
+    const odds = computeCoatingOdds(item);
+    const oddsTier = odds >= 20000 ? 'mythic' : odds >= 2500 ? 'epic' : odds >= 500 ? 'rare' : '';
     const previewVid = VESSEL_ORDER[this.inspectVesselIdx % VESSEL_ORDER.length];
 
     return `
@@ -1280,6 +1342,11 @@ export class OverlayController {
             <canvas class="coated-canvas inspect-ship" width="240" height="240" data-vid="${previewVid}" data-cuid="${item.uid}"></canvas>
             ${item.specialTag ? `<span class="special-pill">${item.specialTag}</span>` : ''}
           </button>
+
+          <div class="odds-hero-bar ${oddsTier}">
+            <span class="odds-hero-val" style="color:${odds >= 20000 ? 'var(--gold)' : rar.color}">${formatOdds(odds)}</span>
+            <span class="odds-hero-sub">${isStarter ? 'Default kit' : 'Drop rarity'}</span>
+          </div>
 
           <div class="float-gauge">
             <div style="display:flex;justify-content:space-between;font-family:var(--font-mono);font-size:10.5px;font-weight:700">
@@ -1675,15 +1742,22 @@ export class OverlayController {
   private beginCrateRoll(kind: 'standard' | 'relic'): void {
     const count = kind === 'standard' ? this.save.standardCrates : this.save.relicCrates;
     if (count <= 0) return;
-    if (this.save.keys <= 0) {
+    const keyCount = kind === 'standard' ? this.save.keys : this.save.classifiedKeys;
+    if (keyCount <= 0) {
+      const cost = kind === 'standard' ? SALVAGE_KEY_COST : CLASSIFIED_KEY_COST;
+      const label = kind === 'standard' ? 'Salvage' : 'Classified';
       bridge.haptic('warning');
-      this.showToast(`Buy a key above (${CRATE_KEY_COST} shards)`);
+      this.showToast(`Buy a ${label} key (${cost.toLocaleString()} shards)`);
       return;
     }
 
-    if (kind === 'standard') this.save.standardCrates--;
-    else this.save.relicCrates--;
-    this.save.keys--;
+    if (kind === 'standard') {
+      this.save.standardCrates--;
+      this.save.keys--;
+    } else {
+      this.save.relicCrates--;
+      this.save.classifiedKeys--;
+    }
 
     const winner = rollCrateDrop(kind);
     applyCrateDrop(this.save, winner);
@@ -2381,18 +2455,36 @@ export class OverlayController {
         this.renderHub(true);
       }
     });
-    this.container.querySelector('#btn-buy-key')?.addEventListener('click', () => {
-      if (buyCrateKey(this.save)) {
+    this.container.querySelector('#btn-buy-std-key')?.addEventListener('click', () => {
+      if (buyCrateKey(this.save, 'standard')) {
         sound.playLevelUp();
         bridge.haptic('success');
-        this.showToast('+1 Crate key');
+        this.showToast('+1 Salvage key');
+        this.renderHub(true);
+      }
+    });
+    this.container.querySelector('#btn-buy-relic-key')?.addEventListener('click', () => {
+      if (buyCrateKey(this.save, 'relic')) {
+        sound.playLevelUp();
+        bridge.haptic('success');
+        this.showToast('+1 Classified key');
         this.renderHub(true);
       }
     });
     this.container.querySelector('#btn-open-std')?.addEventListener('click', () => this.beginCrateRoll('standard'));
     this.container.querySelector('#btn-open-relic')?.addEventListener('click', () => this.beginCrateRoll('relic'));
 
-    // Skins Locker + Trade-Up
+    // Skins Locker + Sort + Trade-Up
+    this.container.querySelector('#btn-sort-locker')?.addEventListener('click', () => {
+      this.lockerSort = this.lockerSort === 'tier' ? 'odds' : 'tier';
+      bridge.haptic('light');
+      this.renderHub(true);
+    });
+    this.container.querySelector('#btn-sort-fx')?.addEventListener('click', () => {
+      this.fxSort = this.fxSort === 'tier' ? 'odds' : 'tier';
+      bridge.haptic('light');
+      this.renderHub(true);
+    });
     this.container.querySelector('#btn-toggle-forge')?.addEventListener('click', () => {
       this.forgeMode = !this.forgeMode;
       this.forgeSelection = [];

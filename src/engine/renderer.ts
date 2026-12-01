@@ -20,6 +20,7 @@ import {
   PlayerBullet,
   PlayerState,
   RailPylon,
+  SectorEnvState,
   SectorId,
   SkinDef,
   SkinId,
@@ -69,6 +70,7 @@ export interface RenderState {
   lasers: LaserBeam[];
   pickups: Pickup[];
   enclosure: BossEnclosure;
+  sectorEnv: SectorEnvState;
   particles: ParticleSystem;
   input: InputSnapshot;
   cameraX: number;
@@ -158,6 +160,7 @@ export class WastelandRenderer {
     }
 
     if (!state.menuMode) {
+      this.drawSectorEnvUnderlay(ctx, state, viewHalfW, viewHalfH);
       this.drawWorldNodes(ctx, state.nodes, state.realTime);
       if (state.enclosure.active || state.enclosure.warningTimer > 0) {
         this.drawBossEnclosure(ctx, state.enclosure, state.realTime);
@@ -167,6 +170,7 @@ export class WastelandRenderer {
       this.drawMeteorsAndDecoys(ctx, state);
       this.drawPylons(ctx, state.pylons, state.enemies, state.realTime);
       this.drawPickups(ctx, state.pickups, state.realTime);
+      this.drawSectorEnvObstacles(ctx, state);
 
       this.drawPlayer(ctx, state, skin);
       this.drawOrbitalWeapons(ctx, state);
@@ -176,6 +180,7 @@ export class WastelandRenderer {
         this.drawMissileLockReticles(ctx, state);
       }
       this.drawLasers(ctx, state.lasers, state.enemies, state.realTime);
+      this.drawSectorEnvOverlay(ctx, state, viewHalfW, viewHalfH);
       this.drawArcs(ctx, state.particles);
       this.drawPlayerBullets(ctx, state.playerBullets, state.realTime);
       this.drawEnemyBullets(ctx, state.enemyBullets, state.realTime);
@@ -194,6 +199,7 @@ export class WastelandRenderer {
     this.drawScreenAtmosphere(ctx, w, h, state, skin);
 
     if (!state.menuMode) {
+      this.drawWindScreenHud(ctx, w, h, state);
       this.drawOffscreenNodePips(ctx, w, h, state);
     }
 
@@ -255,7 +261,11 @@ export class WastelandRenderer {
         if (state.sectorId === 'singularity') {
           paintedKey = f3 > 0.38 ? 'monolith' : 'gear';
         } else if (state.sectorId === 'furnace') {
-          paintedKey = f3 > 0.4 ? 'grate' : 'gear';
+          // Keep grates exclusive to real interactive Smelter Grates in Slag Foundry!
+          paintedKey = f3 > 0.48 ? 'gear' : 'slab';
+        } else if (state.sectorId === 'proving') {
+          if (f3 < 0.35) continue;
+          paintedKey = f3 > 0.65 ? 'slab' : 'gear';
         } else if (state.sectorId === 'helix') {
           paintedKey = f3 > 0.5 ? 'gear' : f3 > 0.25 ? 'slab' : 'grate';
         } else {
@@ -279,6 +289,497 @@ export class WastelandRenderer {
         ctx.restore();
       }
     }
+  }
+
+  private drawSectorEnvUnderlay(
+    ctx: CanvasRenderingContext2D,
+    state: RenderState,
+    viewHalfW: number,
+    viewHalfH: number
+  ): void {
+    const env = state.sectorEnv;
+    const t = state.realTime;
+
+    // 1. Slag Foundry — Cycling Industrial Smelter Grates
+    if (env.grates.length > 0) {
+      const grateArt = sprites.getArt('prop_foundry_grate');
+      for (const g of env.grates) {
+        ctx.save();
+        ctx.translate(g.x, g.y);
+
+        // Recessed furnace pit cavity behind the cast-iron bars
+        const pitR = g.radius * 0.84;
+        if (g.phase === 'dormant') {
+          ctx.fillStyle = '#090707';
+          ctx.beginPath();
+          ctx.arc(0, 0, pitR, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (g.phase === 'heating') {
+          const prog = 1 - Math.max(0, g.timer / Math.max(0.01, g.maxTimer));
+          const pulse = 0.62 + 0.38 * Math.sin(t * (10 + prog * 16));
+          const heatG = ctx.createRadialGradient(0, 0, 2, 0, 0, pitR);
+          heatG.addColorStop(0, `rgba(255, 224, 130, ${(0.4 + prog * 0.55) * pulse})`);
+          heatG.addColorStop(0.55, `rgba(255, 108, 28, ${(0.35 + prog * 0.5) * pulse})`);
+          heatG.addColorStop(1, 'rgba(65, 14, 8, 0.92)');
+          ctx.fillStyle = heatG;
+          ctx.beginPath();
+          ctx.arc(0, 0, pitR, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Telegraph outer danger ring closing inward
+          ctx.strokeStyle = `rgba(255, 142, 52, ${0.42 + prog * 0.5})`;
+          ctx.lineWidth = 2.2;
+          ctx.setLineDash([7, 5]);
+          ctx.beginPath();
+          ctx.arc(0, 0, g.radius + 4, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        } else {
+          // Erupting blazing molten slag column visible through the bars!
+          const boil = 0.86 + 0.14 * Math.sin(t * 22 + g.id);
+          const lavaG = ctx.createRadialGradient(0, 0, 2, 0, 0, g.radius * 1.18);
+          lavaG.addColorStop(0, '#fffce0');
+          lavaG.addColorStop(0.38, `rgba(255, 186, 56, ${boil})`);
+          lavaG.addColorStop(0.75, 'rgba(232, 68, 22, 0.9)');
+          lavaG.addColorStop(1, 'rgba(232, 68, 22, 0)');
+          ctx.fillStyle = lavaG;
+          ctx.beginPath();
+          ctx.arc(0, 0, g.radius * 1.18, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Heavy Metal-Slug HD bolted iron grate sprite over the shaft
+        if (grateArt) {
+          ctx.rotate(g.angle);
+          const sz = g.radius * 2.24;
+          ctx.drawImage(grateArt, -sz * 0.5, -sz * 0.5, sz, sz);
+          ctx.rotate(-g.angle);
+        } else {
+          ctx.strokeStyle = '#ff7a2b';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(0, 0, g.radius, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        // Additive upward thermal bloom when erupting so the hazard is unmissable!
+        if (g.phase === 'erupting') {
+          ctx.globalCompositeOperation = 'lighter';
+          const bloom = ctx.createRadialGradient(0, 0, 4, 0, 0, g.radius * 1.15);
+          bloom.addColorStop(0, 'rgba(255, 228, 138, 0.58)');
+          bloom.addColorStop(0.6, 'rgba(255, 96, 26, 0.34)');
+          bloom.addColorStop(1, 'rgba(255, 72, 16, 0)');
+          ctx.fillStyle = bloom;
+          ctx.beginPath();
+          ctx.arc(0, 0, g.radius * 1.15, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.strokeStyle = 'rgba(255, 210, 110, 0.72)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(0, 0, g.radius * (0.92 + 0.08 * Math.sin(t * 18 + g.id)), 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
+
+    // 2. Sunken Metro — Third-Rail Express Sweep Telegraph Corridors
+    if (env.railSweeps.length > 0) {
+      const minX = state.cameraX - viewHalfW - 40;
+      const maxX = state.cameraX + viewHalfW + 40;
+      const minY = state.cameraY - viewHalfH - 40;
+      const maxY = state.cameraY + viewHalfH + 40;
+      for (const rs of env.railSweeps) {
+        if (rs.phase !== 'warn') continue;
+        const prog = 1 - Math.max(0, rs.timer / Math.max(0.01, rs.maxTimer));
+        const flash = 0.55 + 0.45 * Math.sin(t * (12 + prog * 18));
+        ctx.save();
+        const half = rs.width * 0.5;
+        if (rs.axis === 'h') {
+          // Track bed fill
+          ctx.fillStyle = `rgba(42, 220, 138, ${(0.07 + prog * 0.14) * flash})`;
+          ctx.fillRect(minX, rs.coord - half, maxX - minX, rs.width);
+          // Parallel steel rail edges
+          ctx.strokeStyle = `rgba(142, 240, 128, ${0.42 + prog * 0.48})`;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(minX, rs.coord - half);
+          ctx.lineTo(maxX, rs.coord - half);
+          ctx.moveTo(minX, rs.coord + half);
+          ctx.lineTo(maxX, rs.coord + half);
+          ctx.stroke();
+          // Closing inner lock-in bars
+          const inner = half * (1 - prog);
+          ctx.strokeStyle = `rgba(255, 224, 112, ${0.35 + prog * 0.55})`;
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash([12, 10]);
+          ctx.beginPath();
+          ctx.moveTo(minX, rs.coord - inner);
+          ctx.lineTo(maxX, rs.coord - inner);
+          ctx.moveTo(minX, rs.coord + inner);
+          ctx.lineTo(maxX, rs.coord + inner);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          // Scrolling directional hazard chevrons
+          const shift = ((t * 160 * rs.dir) % 64 + 64) % 64;
+          ctx.strokeStyle = `rgba(168, 255, 160, ${0.5 * flash})`;
+          ctx.lineWidth = 2.2;
+          for (let x = Math.floor(minX / 64) * 64 + shift; x < maxX; x += 64) {
+            ctx.beginPath();
+            ctx.moveTo(x - 10 * rs.dir, rs.coord - 13);
+            ctx.lineTo(x + 8 * rs.dir, rs.coord);
+            ctx.lineTo(x - 10 * rs.dir, rs.coord + 13);
+            ctx.stroke();
+          }
+        } else {
+          ctx.fillStyle = `rgba(42, 220, 138, ${(0.07 + prog * 0.14) * flash})`;
+          ctx.fillRect(rs.coord - half, minY, rs.width, maxY - minY);
+          ctx.strokeStyle = `rgba(142, 240, 128, ${0.42 + prog * 0.48})`;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(rs.coord - half, minY);
+          ctx.lineTo(rs.coord - half, maxY);
+          ctx.moveTo(rs.coord + half, minY);
+          ctx.lineTo(rs.coord + half, maxY);
+          ctx.stroke();
+          const inner = half * (1 - prog);
+          ctx.strokeStyle = `rgba(255, 224, 112, ${0.35 + prog * 0.55})`;
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash([12, 10]);
+          ctx.beginPath();
+          ctx.moveTo(rs.coord - inner, minY);
+          ctx.lineTo(rs.coord - inner, maxY);
+          ctx.moveTo(rs.coord + inner, minY);
+          ctx.lineTo(rs.coord + inner, maxY);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          const shift = ((t * 160 * rs.dir) % 64 + 64) % 64;
+          ctx.strokeStyle = `rgba(168, 255, 160, ${0.5 * flash})`;
+          ctx.lineWidth = 2.2;
+          for (let y = Math.floor(minY / 64) * 64 + shift; y < maxY; y += 64) {
+            ctx.beginPath();
+            ctx.moveTo(rs.coord - 13, y - 10 * rs.dir);
+            ctx.lineTo(rs.coord, y + 8 * rs.dir);
+            ctx.lineTo(rs.coord + 13, y - 10 * rs.dir);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+    }
+
+    // 3. The Monolith — Gravity Wells & Golden Chrono Pockets
+    if (env.anomalies.length > 0) {
+      const chronoArt = sprites.getArt('prop_monolith_rift');
+      for (const a of env.anomalies) {
+        const fadeIn = Math.min(1, a.age / 0.75);
+        const fadeOut = Math.min(1, Math.max(0, (a.maxAge - a.age) / 1.4));
+        const alpha = fadeIn * fadeOut;
+        if (alpha <= 0.01) continue;
+
+        ctx.save();
+        ctx.translate(a.x, a.y);
+        ctx.globalAlpha = alpha;
+
+        if (a.kind === 'chrono_pocket') {
+          const activeInside =
+            (state.player.x - a.x) ** 2 + (state.player.y - a.y) ** 2 <= a.radius * a.radius;
+          const wash = ctx.createRadialGradient(0, 0, a.radius * 0.1, 0, 0, a.radius);
+          wash.addColorStop(0, activeInside ? 'rgba(90, 245, 224, 0.22)' : 'rgba(69, 232, 216, 0.11)');
+          wash.addColorStop(0.75, activeInside ? 'rgba(229, 179, 76, 0.18)' : 'rgba(229, 179, 76, 0.09)');
+          wash.addColorStop(1, 'rgba(229, 179, 76, 0)');
+          ctx.fillStyle = wash;
+          ctx.beginPath();
+          ctx.arc(0, 0, a.radius, 0, Math.PI * 2);
+          ctx.fill();
+
+          if (chronoArt) {
+            ctx.save();
+            ctx.rotate(a.spin);
+            const sz = a.radius * 2.16;
+            ctx.globalAlpha = alpha * (activeInside ? 0.96 : 0.8);
+            ctx.drawImage(chronoArt, -sz * 0.5, -sz * 0.5, sz, sz);
+            ctx.restore();
+          } else {
+            ctx.strokeStyle = '#e5b34c';
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.arc(0, 0, a.radius, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+
+          // Subtle inner pulsing chrono seal
+          ctx.strokeStyle = activeInside ? 'rgba(130, 255, 238, 0.75)' : 'rgba(229, 179, 76, 0.45)';
+          ctx.lineWidth = activeInside ? 2.2 : 1.4;
+          ctx.beginPath();
+          ctx.arc(0, 0, a.radius * (0.72 + 0.04 * Math.sin(t * 6 + a.id)), 0, Math.PI * 2);
+          ctx.stroke();
+
+          if (activeInside) {
+            ctx.font = '800 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+            ctx.textAlign = 'center';
+            ctx.fillStyle = '#a8fff2';
+            ctx.fillText('2× CHARGE', 0, -a.radius + 20);
+          }
+        } else {
+          // Violet Gravity Well bending bullets into orbital spirals
+          const wellG = ctx.createRadialGradient(0, 0, 4, 0, 0, a.radius);
+          wellG.addColorStop(0, 'rgba(12, 6, 26, 0.92)');
+          wellG.addColorStop(0.28, 'rgba(98, 52, 205, 0.42)');
+          wellG.addColorStop(0.68, 'rgba(148, 98, 255, 0.14)');
+          wellG.addColorStop(1, 'rgba(148, 98, 255, 0)');
+          ctx.fillStyle = wellG;
+          ctx.beginPath();
+          ctx.arc(0, 0, a.radius, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Orbiting gravitational bend rings
+          ctx.strokeStyle = 'rgba(182, 134, 255, 0.48)';
+          ctx.lineWidth = 1.8;
+          for (let k = 0; k < 3; k++) {
+            const ang = a.spin * (1.2 + k * 0.45) + (k * Math.PI * 2) / 3;
+            const rr = a.radius * (0.38 + k * 0.24);
+            ctx.beginPath();
+            ctx.arc(0, 0, rr, ang, ang + 1.7);
+            ctx.stroke();
+          }
+
+          // Dark singularity pupil with crisp violet corona
+          ctx.fillStyle = '#090412';
+          ctx.beginPath();
+          ctx.arc(0, 0, 15, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#d3a8ff';
+          ctx.lineWidth = 2.2;
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
+  }
+
+  private drawSectorEnvObstacles(ctx: CanvasRenderingContext2D, state: RenderState): void {
+    const pillars = state.sectorEnv.pillars;
+    if (pillars.length === 0) return;
+    const art = sprites.getArt('prop_metro_pillar');
+    const shadow = sprites.getShadow('prop_metro_pillar');
+
+    for (const pil of pillars) {
+      ctx.save();
+      ctx.translate(pil.x, pil.y);
+      const sz = pil.radius * 2.22;
+
+      // Ground shadow for crisp 3D elevation
+      if (shadow) {
+        ctx.save();
+        ctx.translate(4, 6);
+        ctx.rotate(pil.angle);
+        ctx.globalAlpha = 0.55;
+        ctx.drawImage(shadow, -sz * 0.5, -sz * 0.5, sz, sz);
+        ctx.restore();
+      }
+
+      ctx.save();
+      ctx.rotate(pil.angle);
+      if (art) {
+        ctx.drawImage(art, -sz * 0.5, -sz * 0.5, sz, sz);
+      } else {
+        ctx.fillStyle = '#686e6c';
+        ctx.strokeStyle = '#181a1a';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, 0, pil.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Progressive structural fractures as enemy fire chips the concrete column
+      const dmgRatio = 1 - Math.max(0, pil.hp / Math.max(1, pil.maxHp));
+      if (dmgRatio > 0.15) {
+        ctx.strokeStyle = 'rgba(12, 14, 14, 0.85)';
+        ctx.lineWidth = 1.8;
+        const crackCount = Math.min(5, Math.ceil(dmgRatio * 5));
+        for (let k = 0; k < crackCount; k++) {
+          const a = pil.angle + k * 1.25;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * 3, Math.sin(a) * 3);
+          ctx.lineTo(Math.cos(a + 0.18) * pil.radius * 0.55, Math.sin(a + 0.18) * pil.radius * 0.55);
+          ctx.lineTo(Math.cos(a - 0.08) * pil.radius * 0.86, Math.sin(a - 0.08) * pil.radius * 0.86);
+          ctx.stroke();
+        }
+        // Compact integrity arc beneath pillar so you know how many hits remain!
+        const hpFrac = Math.max(0, pil.hp / Math.max(1, pil.maxHp));
+        ctx.strokeStyle = 'rgba(12, 16, 16, 0.72)';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(0, 0, pil.radius + 5, Math.PI * 0.18, Math.PI * 0.82);
+        ctx.stroke();
+        ctx.strokeStyle = hpFrac > 0.4 ? '#8ee06c' : '#ff7b47';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(0, 0, pil.radius + 5, Math.PI * 0.18, Math.PI * (0.18 + 0.64 * hpFrac));
+        ctx.stroke();
+      }
+
+      if (pil.hitFlash > 0.02) {
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.fillStyle = `rgba(180, 255, 224, ${pil.hitFlash * 0.45})`;
+        ctx.beginPath();
+        ctx.arc(0, 0, pil.radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  private drawSectorEnvOverlay(
+    ctx: CanvasRenderingContext2D,
+    state: RenderState,
+    viewHalfW: number,
+    viewHalfH: number
+  ): void {
+    const env = state.sectorEnv;
+    const t = state.realTime;
+
+    // 1. Sunken Metro — Blinding Active Third-Rail Express Surge
+    if (env.railSweeps.length > 0) {
+      const minX = state.cameraX - viewHalfW - 40;
+      const maxX = state.cameraX + viewHalfW + 40;
+      const minY = state.cameraY - viewHalfH - 40;
+      const maxY = state.cameraY + viewHalfH + 40;
+      for (const rs of env.railSweeps) {
+        if (rs.phase !== 'active') continue;
+        const life = Math.max(0, rs.timer / Math.max(0.01, rs.maxTimer));
+        const half = rs.width * 0.5;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        if (rs.axis === 'h') {
+          const g = ctx.createLinearGradient(0, rs.coord - half, 0, rs.coord + half);
+          g.addColorStop(0, 'rgba(60, 235, 165, 0)');
+          g.addColorStop(0.22, `rgba(92, 245, 168, ${0.58 * life})`);
+          g.addColorStop(0.5, `rgba(232, 255, 245, ${0.95 * life})`);
+          g.addColorStop(0.78, `rgba(92, 245, 168, ${0.58 * life})`);
+          g.addColorStop(1, 'rgba(60, 235, 165, 0)');
+          ctx.fillStyle = g;
+          ctx.fillRect(minX, rs.coord - half, maxX - minX, rs.width);
+
+          // Crackling high-voltage rail arcs
+          ctx.strokeStyle = `rgba(235, 255, 248, ${0.9 * life})`;
+          ctx.lineWidth = 2.6;
+          for (let strand = -1; strand <= 1; strand += 2) {
+            ctx.beginPath();
+            for (let x = minX; x <= maxX; x += 48) {
+              const jitter = Math.sin(x * 0.04 + t * 48 + strand * 3) * (half * 0.42);
+              const y = rs.coord + strand * half * 0.25 + jitter;
+              if (x === minX) ctx.moveTo(x, y);
+              else ctx.lineTo(x, y);
+            }
+            ctx.stroke();
+          }
+        } else {
+          const g = ctx.createLinearGradient(rs.coord - half, 0, rs.coord + half, 0);
+          g.addColorStop(0, 'rgba(60, 235, 165, 0)');
+          g.addColorStop(0.22, `rgba(92, 245, 168, ${0.58 * life})`);
+          g.addColorStop(0.5, `rgba(232, 255, 245, ${0.95 * life})`);
+          g.addColorStop(0.78, `rgba(92, 245, 168, ${0.58 * life})`);
+          g.addColorStop(1, 'rgba(60, 235, 165, 0)');
+          ctx.fillStyle = g;
+          ctx.fillRect(rs.coord - half, minY, rs.width, maxY - minY);
+
+          ctx.strokeStyle = `rgba(235, 255, 248, ${0.9 * life})`;
+          ctx.lineWidth = 2.6;
+          for (let strand = -1; strand <= 1; strand += 2) {
+            ctx.beginPath();
+            for (let y = minY; y <= maxY; y += 48) {
+              const jitter = Math.sin(y * 0.04 + t * 48 + strand * 3) * (half * 0.42);
+              const x = rs.coord + strand * half * 0.25 + jitter;
+              if (y === minY) ctx.moveTo(x, y);
+              else ctx.lineTo(x, y);
+            }
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+    }
+
+    // 2. Ash Flats — Sweeping Desert Dust Squall Sand Ribbons
+    if (state.sectorId === 'drift' && (env.windStrength > 0.02 || env.windPhase === 'warn')) {
+      const intensity = env.windPhase === 'warn' ? 0.28 : env.windStrength;
+      const inStill = state.player.inStillpoint;
+      const spanW = viewHalfW * 2;
+      const spanH = viewHalfH * 2;
+      const speed = (inStill ? 110 : 540) * (0.45 + intensity * 0.65);
+      const count = env.windPhase === 'warn' ? 16 : 36;
+      ctx.save();
+      ctx.lineCap = 'round';
+      for (let i = 0; i < count; i++) {
+        const seedX = ((i * 197.3) % 1000) / 1000;
+        const seedY = ((i * 431.7) % 1000) / 1000;
+        const rawX = (seedX * spanW + t * speed * env.windDirX) % spanW;
+        const rawY = (seedY * spanH + t * speed * env.windDirY) % spanH;
+        const wx = state.cameraX - viewHalfW + ((rawX + spanW) % spanW);
+        const wy = state.cameraY - viewHalfH + ((rawY + spanH) % spanH);
+        const len = (36 + (i % 4) * 20) * (0.55 + intensity * 0.55);
+        ctx.strokeStyle = inStill
+          ? `rgba(125, 220, 214, ${0.14 * intensity})`
+          : i % 3 === 0
+            ? `rgba(232, 198, 134, ${0.34 * intensity})`
+            : `rgba(196, 168, 126, ${0.22 * intensity})`;
+        ctx.lineWidth = i % 4 === 0 ? 2.2 : 1.3;
+        ctx.beginPath();
+        ctx.moveTo(wx, wy);
+        ctx.lineTo(wx + env.windDirX * len, wy + env.windDirY * len);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
+  private drawWindScreenHud(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    state: RenderState
+  ): void {
+    const env = state.sectorEnv;
+    if (state.sectorId !== 'drift' || (env.windPhase === 'calm' && env.windStrength < 0.08)) return;
+    const isWarn = env.windPhase === 'warn';
+    const alpha = isWarn
+      ? 0.55 + 0.35 * Math.sin(state.realTime * 11)
+      : Math.min(0.88, env.windStrength * 0.9);
+    const dirRight = env.windDirX >= 0;
+    const label = isWarn
+      ? dirRight
+        ? 'SQUALL INCOMING ››'
+        : '‹‹ SQUALL INCOMING'
+      : state.player.inStillpoint
+        ? 'STILLPOINT · WIND CUT'
+        : dirRight
+          ? 'DUST SQUALL ›››'
+          : '‹‹‹ DUST SQUALL';
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    const py = Math.min(h - 148, 114);
+    ctx.font = '800 10.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+    const tw = ctx.measureText(label).width;
+    const bw = tw + 20;
+    const bx = w * 0.5 - bw * 0.5;
+    ctx.fillStyle = 'rgba(18, 16, 14, 0.72)';
+    ctx.strokeStyle = state.player.inStillpoint ? 'rgba(69, 232, 216, 0.7)' : 'rgba(226, 178, 96, 0.72)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(bx, py, bw, 22, 6);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = state.player.inStillpoint ? '#82f5ea' : '#f0cf8c';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, w * 0.5, py + 11.5);
+    ctx.restore();
   }
 
   private drawShockwaveRipples(ctx: CanvasRenderingContext2D, state: RenderState): void {
@@ -2307,13 +2808,15 @@ export class WastelandRenderer {
     const maxY = Math.ceil((state.cameraY + halfH - driftY) / cell);
 
     const color =
-      state.sectorId === 'furnace'
-        ? 'rgba(255, 134, 66, 0.34)'
-        : state.sectorId === 'helix'
-          ? 'rgba(176, 232, 160, 0.25)'
-          : state.sectorId === 'singularity'
-            ? 'rgba(235, 198, 108, 0.26)'
-            : 'rgba(225, 218, 205, 0.24)';
+      state.sectorId === 'proving'
+        ? 'rgba(176, 208, 232, 0.22)'
+        : state.sectorId === 'furnace'
+          ? 'rgba(255, 134, 66, 0.34)'
+          : state.sectorId === 'helix'
+            ? 'rgba(176, 232, 160, 0.25)'
+            : state.sectorId === 'singularity'
+              ? 'rgba(235, 198, 108, 0.26)'
+              : 'rgba(225, 218, 205, 0.24)';
 
     ctx.fillStyle = color;
     for (let cx = minX; cx <= maxX; cx++) {

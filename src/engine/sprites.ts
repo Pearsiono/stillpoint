@@ -130,15 +130,20 @@ class SpriteBank {
     this.loadArt('fx_exp_3', './art/fx_exp_3.png', false);
 
     // Preload painterly seamless terrain floor tiles & rendered wreckage props!
-    for (const sec of ['drift', 'helix', 'furnace', 'singularity']) {
+    for (const sec of ['proving', 'drift', 'helix', 'furnace', 'singularity']) {
       this.loadArt(`tile_${sec}`, `./art/tile_${sec}.jpg`, false);
     }
     for (const prop of ['slab', 'gear', 'grate', 'monolith']) {
       this.loadArt(`prop_${prop}`, `./art/prop_${prop}.png`, false);
     }
+    // Interactive Sector Mechanic HD sprites
+    this.loadArt('prop_metro_pillar', './art/prop_metro_pillar.png');
+    this.loadArt('prop_foundry_grate', './art/prop_foundry_grate.png', false);
+    this.loadArt('prop_monolith_rift', './art/prop_monolith_rift.png', false);
 
     // Warm browser image cache for menu banners, crates, core emblems & painted weapon icons
     for (const src of [
+      './art/sector_proving.jpg',
       './art/sector_drift.jpg',
       './art/sector_helix.jpg',
       './art/sector_furnace.jpg',
@@ -211,6 +216,7 @@ class SpriteBank {
     this.bank.set('glow_emerald', this.makeGlow(128, 'rgba(142,224,108,0.56)', 'rgba(40,140,60,0)'));
 
     // Biome tiles & grounded ruin props
+    this.biomeTiles.set('proving', this.makeBiomeTile('proving'));
     this.biomeTiles.set('drift', this.makeBiomeTile('drift'));
     this.biomeTiles.set('helix', this.makeBiomeTile('helix'));
     this.biomeTiles.set('furnace', this.makeBiomeTile('furnace'));
@@ -426,17 +432,27 @@ class SpriteBank {
     const S = 256;
     const [c, ctx] = this.createCanvas(S);
     const rand = this.seededRand(
-      sector === 'drift' ? 101 : sector === 'helix' ? 202 : sector === 'furnace' ? 303 : 404
+      sector === 'proving'
+        ? 55
+        : sector === 'drift'
+          ? 101
+          : sector === 'helix'
+            ? 202
+            : sector === 'furnace'
+              ? 303
+              : 404
     );
 
     const baseColor =
-      sector === 'drift'
-        ? '#1b1b20'
-        : sector === 'helix'
-          ? '#151e1c'
-          : sector === 'furnace'
-            ? '#201514'
-            : '#17161c';
+      sector === 'proving'
+        ? '#181c22'
+        : sector === 'drift'
+          ? '#1b1b20'
+          : sector === 'helix'
+            ? '#151e1c'
+            : sector === 'furnace'
+              ? '#201514'
+              : '#17161c';
     ctx.fillStyle = baseColor;
     ctx.fillRect(0, 0, S, S);
 
@@ -445,7 +461,9 @@ class SpriteBank {
       const y = rand() * S;
       const r = 18 + rand() * 44;
       const g = ctx.createRadialGradient(x, y, 2, x, y, r);
-      if (sector === 'drift') {
+      if (sector === 'proving') {
+        g.addColorStop(0, i % 3 === 0 ? 'rgba(90, 114, 142, 0.12)' : 'rgba(8, 10, 14, 0.22)');
+      } else if (sector === 'drift') {
         g.addColorStop(0, i % 3 === 0 ? 'rgba(98, 90, 78, 0.14)' : 'rgba(8, 8, 12, 0.22)');
       } else if (sector === 'helix') {
         g.addColorStop(0, i % 2 === 0 ? 'rgba(64, 114, 78, 0.16)' : 'rgba(10, 16, 15, 0.24)');
@@ -467,12 +485,13 @@ class SpriteBank {
           : 'rgba(0, 0, 0, 0.34)';
     ctx.lineWidth = 2;
 
-    if (sector === 'drift') {
+    if (sector === 'proving' || sector === 'drift') {
       ctx.strokeRect(1, 1, 126, 126);
       ctx.strokeRect(129, 1, 126, 126);
       ctx.strokeRect(1, 129, 126, 126);
       ctx.strokeRect(129, 129, 126, 126);
-      ctx.fillStyle = 'rgba(218, 200, 158, 0.065)';
+      ctx.fillStyle =
+        sector === 'proving' ? 'rgba(164, 198, 228, 0.075)' : 'rgba(218, 200, 158, 0.065)';
       ctx.fillRect(124, 18, 6, 54);
       ctx.fillRect(124, 148, 6, 54);
     } else if (sector === 'helix') {

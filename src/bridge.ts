@@ -37,6 +37,7 @@ declare global {
 
 const LEADERBOARD_IDS: Record<string, string> = {
   overall: 'stillpoint_lb_overall',
+  proving: 'stillpoint_lb_proving',
   drift: 'stillpoint_lb_drift',
   helix: 'stillpoint_lb_helix',
   furnace: 'stillpoint_lb_furnace',

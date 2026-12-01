@@ -680,12 +680,35 @@ button:focus-visible,
 }
 
 .chapter-footer {
-  padding: 9px 11px;
+  padding: 9px 11px 7px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   border-top: 1px solid var(--line);
+}
+
+.chapter-mechanic {
+  padding: 6px 11px 9px;
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+  background: rgba(10, 10, 12, 0.42);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.chapter-mech-tag {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.chapter-mech-desc {
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--muted);
 }
 
 .chapter-title {
@@ -1088,6 +1111,80 @@ button:focus-visible,
 
 .crate-block:last-child {
   border-bottom: none;
+}
+
+.crate-action-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.crate-key-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 800;
+  color: var(--muted);
+}
+
+.crate-key-pill.has {
+  color: var(--gold);
+}
+
+.odds-hero-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 11px;
+  border: 1px solid var(--line-strong);
+  background: rgba(16, 15, 13, 0.72);
+  font-family: var(--font-mono);
+}
+
+.odds-hero-bar.rare {
+  border-color: rgba(156, 106, 230, 0.55);
+  background: rgba(34, 24, 52, 0.45);
+}
+
+.odds-hero-bar.epic {
+  border-color: rgba(217, 72, 59, 0.65);
+  background: rgba(54, 20, 20, 0.48);
+}
+
+.odds-hero-bar.mythic {
+  border-color: rgba(226, 169, 59, 0.82);
+  background: linear-gradient(90deg, rgba(64, 45, 14, 0.68), rgba(28, 22, 12, 0.78));
+  box-shadow: 0 0 14px rgba(226, 169, 59, 0.16);
+}
+
+.odds-hero-val {
+  font-size: 13.5px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.odds-hero-sub {
+  font-size: 9.5px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.tile-odds {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 800;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+}
+
+.tile-odds.hot {
+  color: var(--gold);
 }
 
 .crate-hero {

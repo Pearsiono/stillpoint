@@ -347,6 +347,7 @@ export function sectorBannerUrl(id: SectorId): string {
 
 export function bossArtForSector(id: SectorId): string {
   switch (id) {
+    case 'proving': return './art/boss_weaver.png';
     case 'drift': return './art/boss_weaver.png';
     case 'helix': return './art/boss_seraph.png';
     case 'furnace': return './art/boss_archon.png';

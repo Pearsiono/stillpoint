@@ -1,7 +1,7 @@
 import { bridge } from '../bridge';
 import { CORE_ORDER, HEAT_ORDER } from './builds';
 import {
-  CRATE_KEY_COST,
+  CLASSIFIED_KEY_COST,
   createEffectItem,
   createStarterAuraItem,
   createStarterCoating,
@@ -13,6 +13,7 @@ import {
   getEffectScrapValue,
   isStarterEffect,
   PARRY_FX,
+  SALVAGE_KEY_COST,
   TRAILS
 } from './finishes';
 import {
@@ -181,6 +182,17 @@ export const MILESTONES: MilestoneDef[] = [
     check: (s) => ({ current: s.noHitBossClears, target: 1, done: s.noHitBossClears >= 1 })
   },
   {
+    id: 'sector_proving',
+    name: 'Runway Clear',
+    goalText: 'Clear Iron Runway',
+    rewardShards: 120,
+    check: (s) => ({
+      current: s.sectorsCleared.includes('proving') ? 1 : 0,
+      target: 1,
+      done: s.sectorsCleared.includes('proving')
+    })
+  },
+  {
     id: 'sector_drift',
     name: 'Ash Clear',
     goalText: 'Clear Ash Flats',
@@ -278,6 +290,7 @@ export function createDefaultSave(): MetaSave {
   return {
     shards: 0,
     keys: 1,
+    classifiedKeys: 0,
     standardCrates: 0,
     relicCrates: 0,
     bestTimeSec: 0,
@@ -311,8 +324,8 @@ export function createDefaultSave(): MetaSave {
     selectedTrail: 'ion_ash',
     unlockedParryFx: ['steel_ring'],
     selectedParryFx: 'steel_ring',
-    unlockedSectors: ['drift'],
-    selectedSector: 'drift',
+    unlockedSectors: ['proving', 'drift'],
+    selectedSector: 'proving',
     activeHeat: [],
     claimedMilestones: [],
     upgrades: {
@@ -655,6 +668,10 @@ export function parseMetaSaveJson(raw: string): MetaSave | null {
         typeof parsed.keys === 'number' && Number.isFinite(parsed.keys)
           ? Math.max(0, Math.floor(parsed.keys))
           : 1,
+      classifiedKeys:
+        typeof parsed.classifiedKeys === 'number' && Number.isFinite(parsed.classifiedKeys)
+          ? Math.max(0, Math.floor(parsed.classifiedKeys))
+          : 0,
       standardCrates:
         typeof parsed.standardCrates === 'number' && Number.isFinite(parsed.standardCrates)
           ? Math.max(0, Math.floor(parsed.standardCrates))
@@ -666,11 +683,12 @@ export function parseMetaSaveJson(raw: string): MetaSave | null {
       unlockedSectors: Array.isArray(parsed.unlockedSectors)
         ? (Array.from(
             new Set([
+              'proving',
               'drift',
               ...parsed.unlockedSectors.filter((s) => SECTOR_ORDER.includes(s as SectorId))
             ])
           ) as SectorId[])
-        : ['drift'],
+        : ['proving', 'drift'],
       activeHeat: Array.isArray(parsed.activeHeat)
         ? (Array.from(new Set(parsed.activeHeat)).filter((h) =>
             HEAT_ORDER.includes(h as HeatId)
@@ -905,10 +923,12 @@ export function scrapEffectItem(save: MetaSave, uid: string): number {
   return payout;
 }
 
-export function buyCrateKey(save: MetaSave): boolean {
-  if (save.shards < CRATE_KEY_COST) return false;
-  save.shards -= CRATE_KEY_COST;
-  save.keys += 1;
+export function buyCrateKey(save: MetaSave, kind: 'standard' | 'relic' = 'standard'): boolean {
+  const cost = kind === 'relic' ? CLASSIFIED_KEY_COST : SALVAGE_KEY_COST;
+  if (save.shards < cost) return false;
+  save.shards -= cost;
+  if (kind === 'relic') save.classifiedKeys += 1;
+  else save.keys += 1;
   persistMetaSave(save);
   return true;
 }

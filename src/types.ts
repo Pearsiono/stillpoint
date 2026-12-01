@@ -139,7 +139,7 @@ export type SkinId =
   | 'eclipse'
   | 'prismatic';
 
-export type SectorId = 'drift' | 'helix' | 'furnace' | 'singularity';
+export type SectorId = 'proving' | 'drift' | 'helix' | 'furnace' | 'singularity';
 
 export type WeaponId =
   | 'pulse_lance'
@@ -260,6 +260,8 @@ export interface SectorDef {
   bossIntervalScale: number;
   unlockCost: number;
   unlockBossRequired?: number;
+  mechanicName: string;
+  mechanicDesc: string;
 }
 
 export interface VesselDef {
@@ -372,6 +374,7 @@ export type ControlMode = 'joystick' | 'direct';
 export interface MetaSave {
   shards: number;
   keys: number;
+  classifiedKeys: number;
   standardCrates: number;
   relicCrates: number;
   bestTimeSec: number;
@@ -922,4 +925,66 @@ export interface InputSnapshot {
   joyCurrentY: number;
   mode: 'touch' | 'keyboard';
   controlMode: ControlMode;
+}
+
+export interface SectorPillar {
+  id: number;
+  x: number;
+  y: number;
+  radius: number;
+  hp: number;
+  maxHp: number;
+  hitFlash: number;
+  angle: number;
+}
+
+export interface SectorRailSweep {
+  id: number;
+  axis: 'h' | 'v';
+  coord: number;
+  width: number;
+  phase: 'warn' | 'active';
+  timer: number;
+  maxTimer: number;
+  dir: 1 | -1;
+  hitPlayer: boolean;
+}
+
+export interface SectorMagmaGrate {
+  id: number;
+  x: number;
+  y: number;
+  radius: number;
+  phase: 'dormant' | 'heating' | 'erupting';
+  timer: number;
+  maxTimer: number;
+  burnCooldown: number;
+  angle: number;
+}
+
+export interface SectorAnomaly {
+  id: number;
+  kind: 'gravity_well' | 'chrono_pocket';
+  x: number;
+  y: number;
+  radius: number;
+  age: number;
+  maxAge: number;
+  spin: number;
+}
+
+export interface SectorEnvState {
+  windPhase: 'calm' | 'warn' | 'squall';
+  windTimer: number;
+  windMaxTimer: number;
+  windDirX: number;
+  windDirY: number;
+  windStrength: number;
+  pillars: SectorPillar[];
+  railSweeps: SectorRailSweep[];
+  railCooldown: number;
+  grates: SectorMagmaGrate[];
+  anomalies: SectorAnomaly[];
+  anomalySpawnTimer: number;
+  inChronoPocket: boolean;
 }

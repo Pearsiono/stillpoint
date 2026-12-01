@@ -59,6 +59,7 @@ import {
   RailPylon,
   RelicId,
   RunStats,
+  SectorEnvState,
   SectorId,
   SkinId,
   UpgradeChoice,
@@ -156,6 +157,7 @@ export class StillpointGame {
   lasers: LaserBeam[] = [];
   pickups: Pickup[] = [];
   enclosure!: BossEnclosure;
+  sectorEnv!: SectorEnvState;
   stats!: RunStats;
 
   private nextEntityId = 1;
@@ -319,6 +321,9 @@ export class StillpointGame {
   setSector(id: SectorId): void {
     this.sectorId = id;
     this.save.selectedSector = id;
+    if (this.phase === 'menu') {
+      this.sectorEnv = this.createEmptySectorEnv();
+    }
     sound.setSector(id);
     persistMetaSave(this.save);
   }
@@ -794,6 +799,9 @@ export class StillpointGame {
       playerHitDuringBoss: false
     };
 
+    this.sectorEnv = this.createEmptySectorEnv();
+    this.seedInitialSectorEnv();
+
     this.stats = {
       elapsed: 0,
       score: 0,
@@ -1140,13 +1148,14 @@ export class StillpointGame {
       }
     } else {
       const ocBonus = player.inOverclockRing ? 2.1 : 1.0;
+      const chronoBonus = this.sectorEnv.inChronoPocket ? 2.0 : 1.0;
       const stallPenalty = player.stallTimer > 0 ? 0.55 : 1.0;
       const siphonMovePenalty = player.modules.includes('surge_capacitor') ? 0.8 : 1.0;
-      const moveBonus = input.isMoving ? 9.2 : 0;
+      const moveBonus = input.isMoving ? 9.2 : this.sectorEnv.inChronoPocket ? 6.5 : 0;
       player.kineticCharge = Math.min(
         player.maxKineticCharge,
         player.kineticCharge +
-          moveBonus * player.chargeRateMult * ocBonus * stallPenalty * siphonMovePenalty * dtReal
+          moveBonus * player.chargeRateMult * ocBonus * chronoBonus * stallPenalty * siphonMovePenalty * dtReal
       );
     }
 
@@ -1325,6 +1334,30 @@ export class StillpointGame {
       if (player.trail[i].alpha <= 0) player.trail.splice(i, 1);
     }
 
+    // Ash Flats Dust Squall: gentle wind drift (Stillpoint slices cleanly through with zero drag!)
+    if (this.sectorId === 'drift' && !player.inStillpoint && this.sectorEnv.windStrength > 0.02) {
+      const push = 52 * this.sectorEnv.windStrength * dtReal;
+      player.x += this.sectorEnv.windDirX * push;
+      player.y += this.sectorEnv.windDirY * push;
+    }
+
+    // Sunken Metro Subway Pillars: smooth circular slide-off collision (never snags on corners!)
+    if (this.sectorEnv.pillars.length > 0) {
+      const pRad = 13;
+      for (const pil of this.sectorEnv.pillars) {
+        const dx = player.x - pil.x;
+        const dy = player.y - pil.y;
+        const dist = Math.hypot(dx, dy);
+        const minD = pil.radius + pRad;
+        if (dist < minD) {
+          const nx = dist > 0.001 ? dx / dist : 1;
+          const ny = dist > 0.001 ? dy / dist : 0;
+          player.x = pil.x + nx * minD;
+          player.y = pil.y + ny * minD;
+        }
+      }
+    }
+
     if (this.enclosure.active) {
       const m = 14;
       player.x = Math.max(this.enclosure.cx - this.enclosure.halfW + m, Math.min(this.enclosure.cx + this.enclosure.halfW - m, player.x));
@@ -1375,6 +1408,8 @@ export class StillpointGame {
     const enemyCtx = this.makeEnemyCtx();
     updateWaveDirector(enemyCtx, dtWorld, this.spawnAccum, this.eliteTimer, this.nodeTimer);
     updateEnemies(enemyCtx, dtWorld);
+    if (this.phase !== 'playing') return;
+    this.updateSectorEnvironment(dtWorld, dtReal);
     if (this.phase !== 'playing') return;
 
     // Overclock Core: boost weapon tick rate 1.75x during Stillpoint when Core activated
@@ -2880,6 +2915,7 @@ export class StillpointGame {
           pk.y = Math.max(minY, Math.min(maxY, pk.y));
         }
         this.enemyBullets.length = 0;
+        this.prepareSectorEnvForBossEnclosure();
 
         const sched = BOSS_SCHEDULE[enc.bossIndex % BOSS_SCHEDULE.length];
         const endlessScale = this.stats.endlessMode
@@ -2911,6 +2947,514 @@ export class StillpointGame {
     sound.playBossWarn();
     bridge.haptic('warning');
     this.emitHud();
+  }
+
+  private createEmptySectorEnv(): SectorEnvState {
+    return {
+      windPhase: 'calm',
+      windTimer: 10,
+      windMaxTimer: 10,
+      windDirX: 1,
+      windDirY: 0.16,
+      windStrength: 0,
+      pillars: [],
+      railSweeps: [],
+      railCooldown: 14,
+      grates: [],
+      anomalies: [],
+      anomalySpawnTimer: 4.5,
+      inChronoPocket: false
+    };
+  }
+
+  private seedInitialSectorEnv(): void {
+    const env = this.sectorEnv;
+    const px = this.player.x;
+    const py = this.player.y;
+    if (this.sectorId === 'helix') {
+      const offsets: Array<[number, number]> = [
+        [-145, -135],
+        [155, -110],
+        [-160, 150],
+        [148, 165],
+        [10, -295]
+      ];
+      for (const [ox, oy] of offsets) {
+        env.pillars.push({
+          id: this.nextEntityId++,
+          x: px + ox,
+          y: py + oy,
+          radius: 27,
+          hp: 14,
+          maxHp: 14,
+          hitFlash: 0,
+          angle: Math.random() * Math.PI * 2
+        });
+      }
+    } else if (this.sectorId === 'furnace') {
+      const specs: Array<[number, number, 'dormant' | 'heating', number]> = [
+        [-135, -140, 'heating', 2.2],
+        [145, -125, 'dormant', 4.5],
+        [-140, 155, 'dormant', 2.8],
+        [140, 160, 'dormant', 5.6],
+        [0, -285, 'dormant', 3.6]
+      ];
+      for (const [ox, oy, ph, tm] of specs) {
+        env.grates.push({
+          id: this.nextEntityId++,
+          x: px + ox,
+          y: py + oy,
+          radius: 42,
+          phase: ph,
+          timer: tm,
+          maxTimer: ph === 'heating' ? 2.4 : 6.0,
+          burnCooldown: 0,
+          angle: Math.floor(Math.random() * 4) * (Math.PI / 2)
+        });
+      }
+    } else if (this.sectorId === 'singularity') {
+      env.anomalies.push(
+        {
+          id: this.nextEntityId++,
+          kind: 'chrono_pocket',
+          x: px + 110,
+          y: py - 125,
+          radius: 96,
+          age: 0,
+          maxAge: 14,
+          spin: 0
+        },
+        {
+          id: this.nextEntityId++,
+          kind: 'gravity_well',
+          x: px - 145,
+          y: py + 115,
+          radius: 126,
+          age: 0,
+          maxAge: 15,
+          spin: 0
+        }
+      );
+    }
+  }
+
+  private prepareSectorEnvForBossEnclosure(): void {
+    const enc = this.enclosure;
+    const env = this.sectorEnv;
+    env.railSweeps.length = 0;
+
+    if (this.sectorId === 'helix') {
+      env.pillars = [
+        {
+          id: this.nextEntityId++,
+          x: enc.cx - 108,
+          y: enc.cy + 46,
+          radius: 27,
+          hp: 14,
+          maxHp: 14,
+          hitFlash: 0,
+          angle: 0.4
+        },
+        {
+          id: this.nextEntityId++,
+          x: enc.cx + 108,
+          y: enc.cy + 46,
+          radius: 27,
+          hp: 14,
+          maxHp: 14,
+          hitFlash: 0,
+          angle: 2.1
+        }
+      ];
+      env.railCooldown = 14;
+    } else if (this.sectorId === 'furnace') {
+      env.grates = [
+        {
+          id: this.nextEntityId++,
+          x: enc.cx - 104,
+          y: enc.cy + 24,
+          radius: 42,
+          phase: 'dormant',
+          timer: 3.4,
+          maxTimer: 6.0,
+          burnCooldown: 0,
+          angle: 0
+        },
+        {
+          id: this.nextEntityId++,
+          x: enc.cx + 104,
+          y: enc.cy + 24,
+          radius: 42,
+          phase: 'dormant',
+          timer: 6.0,
+          maxTimer: 6.0,
+          burnCooldown: 0,
+          angle: Math.PI / 2
+        }
+      ];
+    } else if (this.sectorId === 'singularity') {
+      env.anomalies = env.anomalies.filter(
+        (a) =>
+          Math.abs(a.x - enc.cx) <= enc.halfW - 45 && Math.abs(a.y - enc.cy) <= enc.halfH - 45
+      );
+    }
+  }
+
+  private updateSectorEnvironment(dtWorld: number, dtReal: number): void {
+    const env = this.sectorEnv;
+    const p = this.player;
+    env.inChronoPocket = false;
+
+    if (this.sectorId === 'proving') return;
+
+    // 1. Ash Flats — Wasteland Dust Squalls
+    if (this.sectorId === 'drift') {
+      env.windTimer -= dtWorld;
+      if (env.windPhase === 'calm') {
+        env.windStrength = Math.max(0, env.windStrength - dtReal * 1.4);
+        if (env.windTimer <= 0) {
+          env.windPhase = 'warn';
+          env.windMaxTimer = 2.2;
+          env.windTimer = 2.2;
+          const sign = Math.random() < 0.5 ? 1 : -1;
+          const vy = (Math.random() - 0.5) * 0.44;
+          const len = Math.hypot(sign, vy) || 1;
+          env.windDirX = sign / len;
+          env.windDirY = vy / len;
+        }
+      } else if (env.windPhase === 'warn') {
+        env.windStrength = Math.min(0.25, env.windStrength + dtReal * 0.4);
+        if (env.windTimer <= 0) {
+          env.windPhase = 'squall';
+          env.windMaxTimer = 6.5;
+          env.windTimer = 6.5;
+          bridge.haptic('light');
+        }
+      } else {
+        env.windStrength = Math.min(1, env.windStrength + dtReal * 1.8);
+        if (env.windTimer <= 0) {
+          env.windPhase = 'calm';
+          env.windMaxTimer = 14 + Math.random() * 4;
+          env.windTimer = env.windMaxTimer;
+        }
+      }
+      return;
+    }
+
+    // 2. Sunken Metro — Destructible Subway Pillars & Express Third-Rail Sweeps
+    if (this.sectorId === 'helix') {
+      for (let i = env.pillars.length - 1; i >= 0; i--) {
+        const pil = env.pillars[i];
+        if (pil.hitFlash > 0) pil.hitFlash = Math.max(0, pil.hitFlash - dtReal * 5);
+        if (!this.enclosure.active && Math.hypot(pil.x - p.x, pil.y - p.y) > 680) {
+          env.pillars.splice(i, 1);
+        }
+      }
+
+      // Smooth circular slide-off for non-boss enemies around pillars
+      if (env.pillars.length > 0) {
+        for (const e of this.enemies) {
+          if (e.hp <= 0 || e.isBoss) continue;
+          for (const pil of env.pillars) {
+            const dx = e.x - pil.x;
+            const dy = e.y - pil.y;
+            const d = Math.hypot(dx, dy);
+            const minD = pil.radius + e.radius;
+            if (d < minD) {
+              const nx = d > 0.001 ? dx / d : 1;
+              const ny = d > 0.001 ? dy / d : 0;
+              e.x = pil.x + nx * minD;
+              e.y = pil.y + ny * minD;
+            }
+          }
+        }
+      }
+
+      // Maintain 5 columns in open play so cover is always tactically available ahead
+      if (!this.enclosure.active && this.enclosure.warningTimer <= 0 && env.pillars.length < 5) {
+        for (let attempt = 0; attempt < 8 && env.pillars.length < 5; attempt++) {
+          const ang = Math.random() * Math.PI * 2;
+          const dist = 250 + Math.random() * 260;
+          const cx = p.x + Math.cos(ang) * dist;
+          const cy = p.y + Math.sin(ang) * dist;
+          const clear = env.pillars.every((o) => Math.hypot(o.x - cx, o.y - cy) >= 195);
+          if (clear) {
+            env.pillars.push({
+              id: this.nextEntityId++,
+              x: cx,
+              y: cy,
+              radius: 27,
+              hp: 14,
+              maxHp: 14,
+              hitFlash: 0,
+              angle: Math.random() * Math.PI * 2
+            });
+          }
+        }
+      }
+
+      // Periodic Express Third-Rail Sweeps
+      if (this.enclosure.warningTimer <= 0) {
+        env.railCooldown -= dtWorld;
+        if (env.railCooldown <= 0 && env.railSweeps.length < 1) {
+          env.railCooldown = 16 + Math.random() * 4;
+          const axis: 'h' | 'v' = Math.random() < 0.56 ? 'h' : 'v';
+          const offset = (Math.random() < 0.5 ? -1 : 1) * (24 + Math.random() * 68);
+          let coord = (axis === 'h' ? p.y : p.x) + offset;
+          if (this.enclosure.active) {
+            const minC = axis === 'h' ? this.enclosure.cy - this.enclosure.halfH + 62 : this.enclosure.cx - this.enclosure.halfW + 62;
+            const maxC = axis === 'h' ? this.enclosure.cy + this.enclosure.halfH - 62 : this.enclosure.cx + this.enclosure.halfW - 62;
+            coord = Math.max(minC, Math.min(maxC, coord));
+          }
+          env.railSweeps.push({
+            id: this.nextEntityId++,
+            axis,
+            coord,
+            width: 76,
+            phase: 'warn',
+            timer: 2.3,
+            maxTimer: 2.3,
+            dir: Math.random() < 0.5 ? 1 : -1,
+            hitPlayer: false
+          });
+          sound.playBossWarn();
+        }
+      }
+
+      for (let i = env.railSweeps.length - 1; i >= 0; i--) {
+        const rs = env.railSweeps[i];
+        rs.timer -= dtWorld;
+        if (rs.phase === 'warn') {
+          if (rs.timer <= 0) {
+            rs.phase = 'active';
+            rs.timer = 0.52;
+            rs.maxTimer = 0.52;
+            sound.playShoot('rail');
+            bridge.haptic('medium');
+            this.addShake(5.5);
+          }
+          continue;
+        }
+
+        // Active Third-Rail Surge: danger to player, huge fry damage to enemies, erases enemy bullets!
+        const half = rs.width * 0.5;
+        const pDist = rs.axis === 'h' ? Math.abs(p.y - rs.coord) : Math.abs(p.x - rs.coord);
+        if (!rs.hitPlayer && pDist <= half * 0.88 + 6) {
+          rs.hitPlayer = true;
+          this.damagePlayer(14, 'laser');
+          if (this.phase !== 'playing') return;
+        } else if (pDist <= half + p.grazeRadius + 16 && Math.random() < dtReal * 6) {
+          this.registerGraze(p.x, p.y);
+          if (this.phase !== 'playing') return;
+        }
+
+        // Fry enemies caught on the electrified rail!
+        const railDps = 260 * this.getLevelScale();
+        for (const e of [...this.enemies]) {
+          if (e.hp <= 0) continue;
+          const eDist = rs.axis === 'h' ? Math.abs(e.y - rs.coord) : Math.abs(e.x - rs.coord);
+          if (eDist <= half + e.radius) {
+            if (!e.isBoss) e.stunTimer = Math.max(e.stunTimer ?? 0, 0.9);
+            this.damageEnemy(e, railDps * dtWorld, '#8ee06c', false, 'core', true, true);
+            if (this.phase !== 'playing') return;
+          }
+        }
+
+        // Erase enemy bullets inside the surge
+        for (let bi = this.enemyBullets.length - 1; bi >= 0; bi--) {
+          const b = this.enemyBullets[bi];
+          const bDist = rs.axis === 'h' ? Math.abs(b.y - rs.coord) : Math.abs(b.x - rs.coord);
+          if (bDist <= half) {
+            this.particles.burst(b.x, b.y, '#8ee06c', 2, 25, 80, 1.5, 0.16);
+            this.enemyBullets.splice(bi, 1);
+          }
+        }
+
+        if (rs.timer <= 0) {
+          env.railSweeps.splice(i, 1);
+        }
+      }
+      return;
+    }
+
+    // 3. Slag Foundry — Cycling Industrial Smelter Grates
+    if (this.sectorId === 'furnace') {
+      for (let i = env.grates.length - 1; i >= 0; i--) {
+        const g = env.grates[i];
+        if (!this.enclosure.active && Math.hypot(g.x - p.x, g.y - p.y) > 680) {
+          env.grates.splice(i, 1);
+          continue;
+        }
+        if (g.burnCooldown > 0) g.burnCooldown = Math.max(0, g.burnCooldown - dtReal);
+        g.timer -= dtWorld;
+
+        if (g.phase === 'dormant') {
+          if (g.timer <= 0) {
+            g.phase = 'heating';
+            g.maxTimer = 2.4;
+            g.timer = 2.4;
+          }
+        } else if (g.phase === 'heating') {
+          if (Math.random() < dtReal * 10) {
+            const ang = Math.random() * Math.PI * 2;
+            const r = Math.random() * g.radius * 0.72;
+            this.particles.burst(
+              g.x + Math.cos(ang) * r,
+              g.y + Math.sin(ang) * r,
+              '#ff9638',
+              1,
+              15,
+              55,
+              1.8,
+              0.24
+            );
+          }
+          if (g.timer <= 0) {
+            g.phase = 'erupting';
+            g.maxTimer = 4.2;
+            g.timer = 4.2;
+            this.particles.ripple(g.x, g.y, g.radius * 1.45, 7, '#ff7828', 0.28);
+          }
+        } else {
+          // Erupting molten slag vent!
+          if (Math.random() < dtReal * 18) {
+            const ang = Math.random() * Math.PI * 2;
+            const r = Math.random() * g.radius * 0.8;
+            this.particles.burst(
+              g.x + Math.cos(ang) * r,
+              g.y + Math.sin(ang) * r,
+              Math.random() < 0.45 ? '#fff0a8' : '#ff6a26',
+              1,
+              25,
+              95,
+              2.2,
+              0.28
+            );
+          }
+
+          const dp = Math.hypot(p.x - g.x, p.y - g.y);
+          if (dp <= g.radius - 4 && g.burnCooldown <= 0) {
+            g.burnCooldown = 0.65;
+            this.damagePlayer(14, 'meteor');
+            if (this.phase !== 'playing') return;
+          } else if (dp > g.radius - 4 && dp <= g.radius + 32 && !p.inStillpoint && Math.random() < dtReal * 3.5) {
+            // Skimming the scorching rim feeds a tiny trickle of Stillpoint charge
+            p.kineticCharge = Math.min(p.maxKineticCharge, p.kineticCharge + 1.5);
+          }
+
+          // Cook enemies kited across the active smelter grate!
+          const grateDps = 88 * this.getLevelScale();
+          for (const e of [...this.enemies]) {
+            if (e.hp <= 0) continue;
+            if (Math.hypot(e.x - g.x, e.y - g.y) <= g.radius + e.radius) {
+              this.damageEnemy(e, grateDps * dtWorld, '#ff7b2b', false, 'core', true, true);
+              if (this.phase !== 'playing') return;
+            }
+          }
+
+          if (g.timer <= 0) {
+            g.phase = 'dormant';
+            g.maxTimer = 6.0;
+            g.timer = 5.5 + Math.random() * 1.5;
+          }
+        }
+      }
+
+      if (!this.enclosure.active && this.enclosure.warningTimer <= 0 && env.grates.length < 5) {
+        for (let attempt = 0; attempt < 8 && env.grates.length < 5; attempt++) {
+          const ang = Math.random() * Math.PI * 2;
+          const dist = 250 + Math.random() * 250;
+          const cx = p.x + Math.cos(ang) * dist;
+          const cy = p.y + Math.sin(ang) * dist;
+          const clear = env.grates.every((o) => Math.hypot(o.x - cx, o.y - cy) >= 210);
+          if (clear) {
+            env.grates.push({
+              id: this.nextEntityId++,
+              x: cx,
+              y: cy,
+              radius: 42,
+              phase: 'dormant',
+              timer: 1.8 + Math.random() * 4.2,
+              maxTimer: 6.0,
+              burnCooldown: 0,
+              angle: Math.floor(Math.random() * 4) * (Math.PI / 2)
+            });
+          }
+        }
+      }
+      return;
+    }
+
+    // 4. The Monolith — Gravity Wells & Golden Chrono Pockets
+    if (this.sectorId === 'singularity') {
+      for (let i = env.anomalies.length - 1; i >= 0; i--) {
+        const a = env.anomalies[i];
+        a.age += dtWorld;
+        a.spin += dtReal * (a.kind === 'chrono_pocket' ? 0.35 : -1.15);
+        if (a.age >= a.maxAge || (!this.enclosure.active && Math.hypot(a.x - p.x, a.y - p.y) > 720)) {
+          env.anomalies.splice(i, 1);
+          continue;
+        }
+        if (a.kind === 'chrono_pocket') {
+          if ((p.x - a.x) ** 2 + (p.y - a.y) ** 2 <= a.radius * a.radius) {
+            env.inChronoPocket = true;
+          }
+        } else {
+          // Subtle orbital swirl on non-boss enemies inside the Gravity Well
+          const gravR = a.radius * 1.25;
+          for (const e of this.enemies) {
+            if (e.hp <= 0 || e.isBoss) continue;
+            const dx = a.x - e.x;
+            const dy = a.y - e.y;
+            const d = Math.hypot(dx, dy);
+            if (d > 24 && d <= gravR) {
+              const falloff = 1 - d / gravR;
+              const pull = 28 * falloff * dtWorld;
+              const swirl = 34 * falloff * dtWorld;
+              e.x += (dx / d) * pull + (-dy / d) * swirl;
+              e.y += (dy / d) * pull + (dx / d) * swirl;
+            }
+          }
+        }
+      }
+
+      env.anomalySpawnTimer -= dtWorld;
+      if (env.anomalySpawnTimer <= 0 && env.anomalies.length < 3) {
+        env.anomalySpawnTimer = 5.8 + Math.random() * 2.4;
+        const chronoCount = env.anomalies.filter((a) => a.kind === 'chrono_pocket').length;
+        const gravCount = env.anomalies.filter((a) => a.kind === 'gravity_well').length;
+        const kind: 'gravity_well' | 'chrono_pocket' =
+          chronoCount <= gravCount ? 'chrono_pocket' : 'gravity_well';
+
+        for (let attempt = 0; attempt < 8; attempt++) {
+          let cx = p.x;
+          let cy = p.y;
+          if (this.enclosure.active) {
+            cx = this.enclosure.cx + (Math.random() - 0.5) * (this.enclosure.halfW * 1.45);
+            cy = this.enclosure.cy + (Math.random() - 0.5) * (this.enclosure.halfH * 1.45);
+          } else {
+            const ang = Math.random() * Math.PI * 2;
+            const dist = 140 + Math.random() * 220;
+            cx = p.x + Math.cos(ang) * dist;
+            cy = p.y + Math.sin(ang) * dist;
+          }
+          const clear = env.anomalies.every((o) => Math.hypot(o.x - cx, o.y - cy) >= 175);
+          if (clear) {
+            env.anomalies.push({
+              id: this.nextEntityId++,
+              kind,
+              x: cx,
+              y: cy,
+              radius: kind === 'chrono_pocket' ? 96 : 126,
+              age: 0,
+              maxAge: kind === 'chrono_pocket' ? 13.5 : 15,
+              spin: Math.random() * Math.PI * 2
+            });
+            break;
+          }
+        }
+      }
+    }
   }
 
   private updateHazards(dtWorld: number, dtReal: number): void {
@@ -3486,7 +4030,43 @@ export class StillpointGame {
       let speedScale = 1;
       if (hasDeflectAura && preD2 <= 96 * 96) speedScale *= 0.5;
       if (jammerSpecs && preD2 <= jammerR2) speedScale *= 1 - jammerSpecs.bulletSlow;
-      const bulletDt = dtWorld * Math.max(0.36, speedScale);
+
+      // Sector mechanics: Ash Flats Dust Squall wind curve + Monolith Gravity Wells & Chrono Pockets!
+      const env = this.sectorEnv;
+      if (this.sectorId === 'drift' && env.windStrength > 0.02) {
+        const wPush = 48 * env.windStrength * dtWorld;
+        b.vx += env.windDirX * wPush;
+        b.vy += env.windDirY * wPush;
+      } else if (this.sectorId === 'singularity' && env.anomalies.length > 0) {
+        for (const a of env.anomalies) {
+          const adx = a.x - b.x;
+          const ady = a.y - b.y;
+          const ad2 = adx * adx + ady * ady;
+          if (a.kind === 'chrono_pocket') {
+            if (ad2 <= a.radius * a.radius) {
+              speedScale *= 0.42;
+            }
+          } else {
+            const gravR = a.radius * 1.45;
+            if (ad2 > 144 && ad2 <= gravR * gravR) {
+              const ad = Math.sqrt(ad2);
+              const falloff = 1 - ad / gravR;
+              const spd = Math.hypot(b.vx, b.vy) || 1;
+              // Gently bend trajectory with inward + orbital swirl while preserving bullet speed
+              const bend = 165 * falloff * dtWorld;
+              const nx = adx / ad;
+              const ny = ady / ad;
+              const nvx = b.vx + (nx * 0.52 - ny * 0.85) * bend;
+              const nvy = b.vy + (ny * 0.52 + nx * 0.85) * bend;
+              const nSpd = Math.hypot(nvx, nvy) || 1;
+              b.vx = (nvx / nSpd) * spd;
+              b.vy = (nvy / nSpd) * spd;
+            }
+          }
+        }
+      }
+
+      const bulletDt = dtWorld * Math.max(0.32, speedScale);
       b.age += dtWorld;
       b.x += b.vx * bulletDt;
       b.y += b.vy * bulletDt;
@@ -3495,6 +4075,44 @@ export class StillpointGame {
         this.enemyBullets.splice(i, 1);
         continue;
       }
+
+      // Sunken Metro: Destructible Concrete Pillars absorb enemy bullets (and crumble after 14 hits)!
+      let envBlocked = false;
+      if (env.pillars.length > 0) {
+        for (let pi = env.pillars.length - 1; pi >= 0; pi--) {
+          const pil = env.pillars[pi];
+          const rSum = pil.radius + b.radius;
+          if ((b.x - pil.x) ** 2 + (b.y - pil.y) ** 2 <= rSum * rSum) {
+            pil.hp--;
+            pil.hitFlash = 1;
+            this.particles.burst(b.x, b.y, '#c4c8be', 3, 25, 95, 1.8, 0.2);
+            if (pil.hp <= 0) {
+              this.particles.explode(pil.x, pil.y, 0.95, '#b6baa8');
+              this.particles.burst(pil.x, pil.y, '#888c82', 14, 45, 165, 3.0, 0.44);
+              this.particles.ripple(pil.x, pil.y, 58, 7, '#a8b59e', 0.28);
+              sound.playShoot('mortar');
+              env.pillars.splice(pi, 1);
+            }
+            this.enemyBullets.splice(i, 1);
+            envBlocked = true;
+            break;
+          }
+        }
+      }
+      if (envBlocked) continue;
+
+      // Slag Foundry: Erupting Smelter Grates vaporize enemy bullets crossing the flame!
+      if (env.grates.length > 0) {
+        for (const g of env.grates) {
+          if (g.phase === 'erupting' && (b.x - g.x) ** 2 + (b.y - g.y) ** 2 <= g.radius * g.radius) {
+            this.particles.burst(b.x, b.y, '#ffbe55', 3, 25, 85, 1.7, 0.18);
+            this.enemyBullets.splice(i, 1);
+            envBlocked = true;
+            break;
+          }
+        }
+      }
+      if (envBlocked) continue;
 
       // Blink decoys soak enemy bullets!
       let soaked = false;
@@ -4943,6 +5561,7 @@ export class StillpointGame {
       lasers: this.lasers,
       pickups: this.pickups,
       enclosure: this.enclosure,
+      sectorEnv: this.sectorEnv,
       particles: this.particles,
       input: this.input.sample(),
       cameraX: this.cameraX,
