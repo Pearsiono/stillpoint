@@ -7,8 +7,8 @@ import {
   generateDropPodChoices,
   getAegisSpecs,
   getCiwsSpecs,
-  getEcmJammerSpecs,
-  getEquipmentLevel,
+  getCombinedEcmSpecs,
+  getEquipmentInstances,
   getHoloDecoySpecs,
   getTargetPainterSpecs,
   getWelderSpecs,
@@ -534,30 +534,51 @@ export class StillpointGame {
       }
     } else if (picked.kind === 'equipment' && picked.equipmentId) {
       const def = EQUIPMENT[picked.equipmentId];
-      const existing = this.player.equipment.find((e) => e.id === picked.equipmentId);
-      if (existing) {
-        existing.level = Math.min(def.maxLevel, existing.level + 1);
-      } else {
+      let targetSlotIdx = -1;
+      if (
+        picked.equipmentSlotIndex !== undefined &&
+        this.player.equipment[picked.equipmentSlotIndex]?.id === picked.equipmentId
+      ) {
+        const slot = this.player.equipment[picked.equipmentSlotIndex];
+        slot.level = Math.min(def.maxLevel, slot.level + 1);
+        targetSlotIdx = picked.equipmentSlotIndex;
+      } else if (this.player.equipment.length < this.maxEquipmentSlots) {
         this.player.equipment.push({ id: picked.equipmentId, level: 1 });
+        targetSlotIdx = this.player.equipment.length - 1;
       }
-      const newLv = this.player.equipment.find((e) => e.id === picked.equipmentId)?.level ?? 1;
+
+      const insts = getEquipmentInstances(this.player, picked.equipmentId);
+      const mountIdx = Math.max(
+        0,
+        this.player.equipment
+          .slice(0, targetSlotIdx + 1)
+          .filter((e) => e.id === picked.equipmentId).length - 1
+      );
+      const newLv = this.player.equipment[targetSlotIdx]?.level ?? 1;
       const es = this.player.equipState;
       if (picked.equipmentId === 'aegis_projector') {
         const specs = getAegisSpecs(newLv);
-        es.aegisMaxCharges = specs.maxCharges;
-        es.aegisCharges = specs.maxCharges;
-        es.aegisRechargeDuration = specs.rechargeSec;
-        es.aegisRechargeTimer = 0;
+        const m = es.aegisMounts[mountIdx] ?? es.aegisMounts[0];
+        m.maxCharges = specs.maxCharges;
+        m.charges = specs.maxCharges;
+        m.rechargeDuration = specs.rechargeSec;
+        m.rechargeTimer = 0;
       } else if (picked.equipmentId === 'holo_decoy') {
-        es.decoyCooldown = Math.min(es.decoyCooldown, 0.8);
+        es.decoyCooldowns[mountIdx] = Math.min(es.decoyCooldowns[mountIdx] ?? 0.8, 0.8);
       } else if (picked.equipmentId === 'repair_drone') {
-        es.welderInitialized = false;
+        const w = es.welders[mountIdx] ?? es.welders[0];
+        w.initialized = false;
+        w.orbitAngle = mountIdx === 0 ? 0.7 : 0.7 + Math.PI;
       }
       this.particles.ripple(this.player.x, this.player.y, 195, 13, def.accent, 0.48);
       this.particles.callout(
         this.player.x,
         this.player.y - 42,
-        `${def.name} LV ${newLv}`,
+        picked.isTwinMount
+          ? `TWIN ${def.name}`
+          : insts.length >= 2
+            ? `${def.name} #${mountIdx + 1} LV ${newLv}`
+            : `${def.name} LV ${newLv}`,
         def.accent,
         1.1,
         1.0
@@ -2481,147 +2502,190 @@ export class StillpointGame {
     const p = this.player;
     const es = p.equipState;
 
-    // 1. CIWS Phalanx — rotary point-defense turret intercepting incoming enemy bullets
-    es.ciwsRecoil = Math.max(0, es.ciwsRecoil - dtReal * 7.5);
-    es.ciwsMuzzleFlash = Math.max(0, es.ciwsMuzzleFlash - dtReal * 10);
-    if (es.ciwsTracer) {
-      es.ciwsTracer.timer -= dtReal;
-      if (es.ciwsTracer.timer <= 0) es.ciwsTracer = undefined;
+    // 1. CIWS Phalanx — 1 or 2 independent wingtip rotary point-defense turrets!
+    for (const m of es.ciwsMounts) {
+      m.recoil = Math.max(0, m.recoil - dtReal * 7.5);
+      m.muzzleFlash = Math.max(0, m.muzzleFlash - dtReal * 10);
+      if (m.tracer) {
+        m.tracer.timer -= dtReal;
+        if (m.tracer.timer <= 0) m.tracer = undefined;
+      }
     }
-    const ciwsLv = getEquipmentLevel(p, 'ciws_turret');
-    if (ciwsLv > 0) {
-      const specs = getCiwsSpecs(ciwsLv);
+    const ciwsInsts = getEquipmentInstances(p, 'ciws_turret');
+    if (ciwsInsts.length > 0) {
       const ciwsDt = p.inStillpoint ? dtReal * 1.3 : dtReal;
-      es.ciwsCooldown = Math.max(0, es.ciwsCooldown - ciwsDt);
+      const cosF = Math.cos(p.facingAngle);
+      const sinF = Math.sin(p.facingAngle);
+      const reservedBulletIds = new Set<number>();
 
-      const pickCiwsTarget = (): number => {
-        let bestIdx = -1;
-        let bestScore = Infinity;
+      for (let idx = 0; idx < ciwsInsts.length; idx++) {
+        const m = es.ciwsMounts[idx];
+        const specs = getCiwsSpecs(ciwsInsts[idx].level);
+        m.cooldown = Math.max(0, m.cooldown - ciwsDt);
         const r2 = specs.range * specs.range;
-        for (let i = 0; i < this.enemyBullets.length; i++) {
-          const b = this.enemyBullets[i];
-          const dx = b.x - p.x;
-          const dy = b.y - p.y;
-          const d2 = dx * dx + dy * dy;
-          if (d2 > r2) continue;
-          const dist = Math.sqrt(d2) || 1;
-          const spd = Math.hypot(b.vx, b.vy) || 1;
-          // Prefer bullets actively approaching the player over shots already flying away
-          const closing = ((-dx) * b.vx + (-dy) * b.vy) / (dist * spd);
-          if (closing < -0.18 && dist > specs.range * 0.65) continue;
-          const score = dist * (closing > 0.25 ? 0.72 : 1.0);
-          if (score < bestScore) {
-            bestScore = score;
-            bestIdx = i;
+
+        const pickCiwsTarget = (): number => {
+          let bestIdx = -1;
+          let bestScore = Infinity;
+          for (let i = 0; i < this.enemyBullets.length; i++) {
+            const b = this.enemyBullets[i];
+            if (reservedBulletIds.has(b.id)) continue;
+            const dx = b.x - p.x;
+            const dy = b.y - p.y;
+            const d2 = dx * dx + dy * dy;
+            if (d2 > r2) continue;
+            const dist = Math.sqrt(d2) || 1;
+            const spd = Math.hypot(b.vx, b.vy) || 1;
+            const closing = ((-dx) * b.vx + (-dy) * b.vy) / (dist * spd);
+            if (closing < -0.18 && dist > specs.range * 0.65) continue;
+            const score = dist * (closing > 0.25 ? 0.72 : 1.0);
+            if (score < bestScore) {
+              bestScore = score;
+              bestIdx = i;
+            }
+          }
+          return bestIdx;
+        };
+
+        const previewIdx = pickCiwsTarget();
+        if (previewIdx >= 0) {
+          const tb = this.enemyBullets[previewIdx];
+          const desired = Math.atan2(tb.y - p.y, tb.x - p.x);
+          m.angle += this.normalizeAngleDiff(desired - m.angle) * Math.min(1, dtReal * 22);
+        } else {
+          m.angle += this.normalizeAngleDiff(p.facingAngle - m.angle) * Math.min(1, dtReal * 6);
+        }
+
+        if (m.cooldown <= 0 && previewIdx >= 0) {
+          const side = idx === 0 ? 1 : -1;
+          const mountX = p.x - cosF * 7 + sinF * 14 * side;
+          const mountY = p.y - sinF * 7 - cosF * 14 * side;
+          let fired = false;
+          for (let shot = 0; shot < specs.burst; shot++) {
+            const targetIdx = pickCiwsTarget();
+            if (targetIdx < 0) break;
+            const b = this.enemyBullets[targetIdx];
+            const ang = Math.atan2(b.y - mountY, b.x - mountX);
+            m.angle = ang;
+            const muzzleX = mountX + Math.cos(ang) * 13;
+            const muzzleY = mountY + Math.sin(ang) * 13;
+
+            m.tracer = { x1: muzzleX, y1: muzzleY, x2: b.x, y2: b.y, timer: 0.11 };
+            m.recoil = 1;
+            m.muzzleFlash = 1;
+            fired = true;
+
+            if (b.kind === 'heavy_orb' && (b.ciwsHits ?? 0) < 1) {
+              b.ciwsHits = 1;
+              reservedBulletIds.add(b.id);
+              this.particles.burst(b.x, b.y, '#9ef7ff', 4, 35, 115, 2.0, 0.2);
+            } else {
+              this.enemyBullets.splice(targetIdx, 1);
+              this.particles.burst(b.x, b.y, '#52d6e8', 5, 45, 130, 2.0, 0.22);
+              this.particles.ripple(b.x, b.y, 18, 4, '#b8fbff', 0.16);
+            }
+            if (p.inStillpoint) {
+              p.kineticCharge = Math.min(p.maxKineticCharge, p.kineticCharge + 2.5);
+            }
+          }
+          if (fired) {
+            m.cooldown = specs.cooldown;
+            sound.playCiws();
           }
         }
-        return bestIdx;
-      };
-
-      const previewIdx = pickCiwsTarget();
-      if (previewIdx >= 0) {
-        const tb = this.enemyBullets[previewIdx];
-        const desired = Math.atan2(tb.y - p.y, tb.x - p.x);
-        es.ciwsAngle += this.normalizeAngleDiff(desired - es.ciwsAngle) * Math.min(1, dtReal * 22);
-      } else {
-        es.ciwsAngle += this.normalizeAngleDiff(p.facingAngle - es.ciwsAngle) * Math.min(1, dtReal * 6);
       }
+    }
 
-      if (es.ciwsCooldown <= 0 && previewIdx >= 0) {
-        let fired = false;
-        for (let shot = 0; shot < specs.burst; shot++) {
-          const idx = pickCiwsTarget();
-          if (idx < 0) break;
-          const b = this.enemyBullets[idx];
-          const mountX = p.x - Math.cos(p.facingAngle) * 7 + Math.sin(p.facingAngle) * 14;
-          const mountY = p.y - Math.sin(p.facingAngle) * 7 - Math.cos(p.facingAngle) * 14;
-          const ang = Math.atan2(b.y - mountY, b.x - mountX);
-          es.ciwsAngle = ang;
-          const muzzleX = mountX + Math.cos(ang) * 13;
-          const muzzleY = mountY + Math.sin(ang) * 13;
+    // 2. Target Painter — distance-weighted on-screen laser designator that directs weapon auto-aim!
+    const painterInsts = getEquipmentInstances(p, 'target_painter');
+    es.paintedLinks = [];
+    if (painterInsts.length > 0) {
+      const bonusMap = new Map<number, { enemy: Enemy; dmg: number; crit: number; maxLv: number }>();
+      const claimedIds = new Set<number>();
 
-          es.ciwsTracer = { x1: muzzleX, y1: muzzleY, x2: b.x, y2: b.y, timer: 0.11 };
-          es.ciwsRecoil = 1;
-          es.ciwsMuzzleFlash = 1;
-          fired = true;
+      for (let idx = 0; idx < painterInsts.length; idx++) {
+        const lv = painterInsts[idx].level;
+        const specs = getTargetPainterSpecs(lv);
+        const r2 = specs.range * specs.range;
+        const maxPerMount = p.inStillpoint ? 2 : 1;
 
-          if (b.kind === 'heavy_orb' && (b.ciwsHits ?? 0) < 1) {
-            b.ciwsHits = 1;
-            this.particles.burst(b.x, b.y, '#9ef7ff', 4, 35, 115, 2.0, 0.2);
+        // Distance-weighted threat score keeps laser locks on active combat threats you're engaging
+        const scored = this.enemies
+          .filter((e) => e.hp > 0 && (e.x - p.x) ** 2 + (e.y - p.y) ** 2 <= r2)
+          .map((e) => {
+            const dist = Math.hypot(e.x - p.x, e.y - p.y);
+            const threatW = e.isBoss ? 3.2 : e.isElite ? 2.0 : 1 + Math.min(1.4, e.hp / 220);
+            return { e, score: dist / threatW };
+          })
+          .sort((a, b) => a.score - b.score);
+
+        // Prefer distinct unclaimed threats first; if none left (e.g. solo boss), allow twin double-lock!
+        const picked: Enemy[] = [];
+        for (const item of scored) {
+          if (picked.length >= maxPerMount) break;
+          if (!claimedIds.has(item.e.id)) {
+            picked.push(item.e);
+            claimedIds.add(item.e.id);
+          }
+        }
+        if (picked.length === 0 && scored.length > 0) {
+          picked.push(scored[0].e);
+        }
+
+        for (const t of picked) {
+          es.paintedLinks.push({ mountIdx: idx, enemyId: t.id });
+          const prev = bonusMap.get(t.id);
+          if (!prev) {
+            bonusMap.set(t.id, {
+              enemy: t,
+              dmg: specs.dmgBonus,
+              crit: specs.critBonus,
+              maxLv: lv
+            });
           } else {
-            this.enemyBullets.splice(idx, 1);
-            this.particles.burst(b.x, b.y, '#52d6e8', 5, 45, 130, 2.0, 0.22);
-            this.particles.ripple(b.x, b.y, 18, 4, '#b8fbff', 0.16);
-          }
-          if (p.inStillpoint) {
-            p.kineticCharge = Math.min(p.maxKineticCharge, p.kineticCharge + 2.5);
+            // Twin double-lock onto a single Boss/Elite stacks +50% of the second designator's bonus!
+            prev.dmg += specs.dmgBonus * 0.5;
+            prev.crit += specs.critBonus * 0.5;
+            prev.maxLv = Math.max(prev.maxLv, lv);
           }
         }
-        if (fired) {
-          es.ciwsCooldown = specs.cooldown;
-          sound.playCiws();
+
+        if (picked.length > 0) {
+          const primary = picked[0];
+          const desired = Math.atan2(primary.y - p.y, primary.x - p.x);
+          es.painterAngles[idx] +=
+            this.normalizeAngleDiff(desired - es.painterAngles[idx]) * Math.min(1, dtReal * 18);
+        } else {
+          es.painterAngles[idx] +=
+            this.normalizeAngleDiff(p.facingAngle - es.painterAngles[idx]) * Math.min(1, dtReal * 6);
         }
+      }
+
+      for (const entry of bonusMap.values()) {
+        entry.enemy.paintedTimer = 0.28;
+        entry.enemy.paintedLevel = entry.maxLv;
+        entry.enemy.paintedDmgBonus = entry.dmg;
+        entry.enemy.paintedCritBonus = entry.crit;
       }
     }
 
-    // 2. Target Painter — laser designator locking onto bosses & highest-HP threats
-    const painterLv = getEquipmentLevel(p, 'target_painter');
-    es.paintedEnemyIds = [];
-    if (painterLv > 0) {
-      const specs = getTargetPainterSpecs(painterLv);
-      const r2 = specs.range * specs.range;
-      const maxTargets = p.inStillpoint ? 2 : 1;
-      const candidates = this.enemies
-        .filter((e) => e.hp > 0 && (e.x - p.x) ** 2 + (e.y - p.y) ** 2 <= r2)
-        .sort((a, b) => {
-          const prioA = (a.isBoss ? 2 : a.isElite ? 1 : 0);
-          const prioB = (b.isBoss ? 2 : b.isElite ? 1 : 0);
-          if (prioB !== prioA) return prioB - prioA;
-          return b.hp - a.hp;
-        })
-        .slice(0, maxTargets);
-
-      for (const t of candidates) {
-        t.paintedTimer = 0.28;
-        t.paintedLevel = painterLv;
-        es.paintedEnemyIds.push(t.id);
-      }
-      if (candidates.length > 0) {
-        const primary = candidates[0];
-        const desired = Math.atan2(primary.y - p.y, primary.x - p.x);
-        es.painterAngle += this.normalizeAngleDiff(desired - es.painterAngle) * Math.min(1, dtReal * 18);
-      } else {
-        es.painterAngle += this.normalizeAngleDiff(p.facingAngle - es.painterAngle) * Math.min(1, dtReal * 6);
-      }
-    }
-
-    // 3. ECM Jammer — rotating electronic warfare radar dish & sweep pulse
-    const jammerLv = getEquipmentLevel(p, 'ecm_jammer');
-    if (jammerLv > 0) {
-      es.jammerAngle += dtReal * (2.6 + jammerLv * 0.55);
+    // 3. ECM Jammer — rotating electronic warfare radar dish(es) & sweep pulse
+    const ecmSpecs = getCombinedEcmSpecs(p);
+    if (ecmSpecs) {
+      const spinSpd = 2.6 + ecmSpecs.maxLevel * 0.55;
+      es.jammerAngle += dtReal * spinSpd;
+      es.jammerAngle2 -= dtReal * spinSpd * 0.92;
       es.jammerPulsePhase = (es.jammerPulsePhase + dtReal * (p.inStillpoint ? 0.9 : 0.62)) % 1;
     }
 
-    // 4. Aegis Buckler — directional front energy shield with recharging charges
-    es.aegisHitFlash = Math.max(0, es.aegisHitFlash - dtReal * 6);
-    const aegisLv = getEquipmentLevel(p, 'aegis_projector');
-    if (aegisLv > 0) {
-      const specs = getAegisSpecs(aegisLv);
-      es.aegisMaxCharges = specs.maxCharges;
-      es.aegisRechargeDuration = specs.rechargeSec;
-      if (es.aegisCharges < specs.maxCharges) {
-        es.aegisRechargeTimer += dtReal;
-        if (es.aegisRechargeTimer >= specs.rechargeSec) {
-          es.aegisRechargeTimer -= specs.rechargeSec;
-          es.aegisCharges = Math.min(specs.maxCharges, es.aegisCharges + 1);
-        }
-      } else {
-        es.aegisRechargeTimer = 0;
-      }
-
-      let desiredAegis = p.facingAngle;
+    // 4. Aegis Buckler — front (and rear-flank when twin-mounted!) directional energy shields
+    for (const m of es.aegisMounts) {
+      m.hitFlash = Math.max(0, m.hitFlash - dtReal * 6);
+    }
+    const aegisInsts = getEquipmentInstances(p, 'aegis_projector');
+    if (aegisInsts.length > 0) {
+      let desiredFront = p.facingAngle;
       if (p.inStillpoint || Math.hypot(p.vx, p.vy) < 35) {
-        // Gently face nearest approaching bullet cluster when stationary / in Stillpoint
         let nearD2 = 195 * 195;
         let nearB: EnemyBullet | null = null;
         for (const b of this.enemyBullets) {
@@ -2632,13 +2696,30 @@ export class StillpointGame {
           }
         }
         if (nearB) {
-          desiredAegis = Math.atan2(nearB.y - p.y, nearB.x - p.x);
+          desiredFront = Math.atan2(nearB.y - p.y, nearB.x - p.x);
         }
       }
-      es.aegisAngle += this.normalizeAngleDiff(desiredAegis - es.aegisAngle) * Math.min(1, dtReal * 13);
+
+      for (let idx = 0; idx < aegisInsts.length; idx++) {
+        const specs = getAegisSpecs(aegisInsts[idx].level);
+        const m = es.aegisMounts[idx];
+        m.maxCharges = specs.maxCharges;
+        m.rechargeDuration = specs.rechargeSec;
+        if (m.charges < specs.maxCharges) {
+          m.rechargeTimer += dtReal;
+          if (m.rechargeTimer >= specs.rechargeSec) {
+            m.rechargeTimer -= specs.rechargeSec;
+            m.charges = Math.min(specs.maxCharges, m.charges + 1);
+          }
+        } else {
+          m.rechargeTimer = 0;
+        }
+        const goalAng = idx === 0 ? desiredFront : desiredFront + Math.PI;
+        m.angle += this.normalizeAngleDiff(goalAng - m.angle) * Math.min(1, dtReal * 13);
+      }
     }
 
-    // 5. Holo-Decoy Pod — periodically launches aggro-drawing ship holograms
+    // 5. Holo-Decoy Pod — 1 or 2 independent launchers (up to 2 active holograms when twin-mounted!)
     for (let i = this.holoDecoys.length - 1; i >= 0; i--) {
       const hd = this.holoDecoys[i];
       hd.age += dtWorld;
@@ -2665,107 +2746,114 @@ export class StillpointGame {
         this.holoDecoys.splice(i, 1);
       }
     }
-    const decoyLv = getEquipmentLevel(p, 'holo_decoy');
-    if (decoyLv > 0) {
-      const specs = getHoloDecoySpecs(decoyLv);
-      if (this.holoDecoys.length === 0) {
-        es.decoyCooldown = Math.max(0, es.decoyCooldown - dtWorld);
-        if (es.decoyCooldown <= 0) {
-          const threat = findNearestEnemy(p.x, p.y, this.enemies, 460, false);
-          if (threat) {
-            const toThreat = Math.atan2(threat.y - p.y, threat.x - p.x);
-            const side = Math.random() < 0.5 ? 1 : -1;
-            const spawnAng = toThreat + side * 1.15;
-            let hx = p.x + Math.cos(spawnAng) * 74;
-            let hy = p.y + Math.sin(spawnAng) * 74;
-            if (this.enclosure.active) {
-              const pad = 26;
-              hx = Math.max(this.enclosure.cx - this.enclosure.halfW + pad, Math.min(this.enclosure.cx + this.enclosure.halfW - pad, hx));
-              hy = Math.max(this.enclosure.cy - this.enclosure.halfH + pad, Math.min(this.enclosure.cy + this.enclosure.halfH - pad, hy));
+    const decoyInsts = getEquipmentInstances(p, 'holo_decoy');
+    if (decoyInsts.length > 0) {
+      const maxActiveDecoys = decoyInsts.length;
+      for (let idx = 0; idx < decoyInsts.length; idx++) {
+        const lv = decoyInsts[idx].level;
+        const specs = getHoloDecoySpecs(lv);
+        if (this.holoDecoys.length < maxActiveDecoys) {
+          es.decoyCooldowns[idx] = Math.max(0, es.decoyCooldowns[idx] - dtWorld);
+          if (es.decoyCooldowns[idx] <= 0) {
+            const threat = findNearestEnemy(p.x, p.y, this.enemies, 460, false);
+            if (threat) {
+              const toThreat = Math.atan2(threat.y - p.y, threat.x - p.x);
+              const side = decoyInsts.length >= 2 ? (idx === 0 ? 1 : -1) : Math.random() < 0.5 ? 1 : -1;
+              const spawnAng = toThreat + side * 1.15;
+              let hx = p.x + Math.cos(spawnAng) * 74;
+              let hy = p.y + Math.sin(spawnAng) * 74;
+              if (this.enclosure.active) {
+                const pad = 26;
+                hx = Math.max(this.enclosure.cx - this.enclosure.halfW + pad, Math.min(this.enclosure.cx + this.enclosure.halfW - pad, hx));
+                hy = Math.max(this.enclosure.cy - this.enclosure.halfH + pad, Math.min(this.enclosure.cy + this.enclosure.halfH - pad, hy));
+              }
+              this.holoDecoys.push({
+                id: this.nextEntityId++,
+                x: hx,
+                y: hy,
+                vx: Math.cos(spawnAng) * 32,
+                vy: Math.sin(spawnAng) * 32,
+                age: 0,
+                maxAge: specs.duration,
+                soakLeft: specs.soak,
+                soakMax: specs.soak,
+                hitFlash: 0,
+                level: lv
+              });
+              es.decoyCooldowns[idx] = specs.cooldown;
+              this.particles.ripple(hx, hy, 56, 7, '#a985f5', 0.32);
+              this.particles.callout(hx, hy - 22, 'HOLO DECOY', '#b89cff', 0.85, 0.7);
+              sound.playShieldBlock();
             }
-            this.holoDecoys.push({
-              id: this.nextEntityId++,
-              x: hx,
-              y: hy,
-              vx: Math.cos(spawnAng) * 32,
-              vy: Math.sin(spawnAng) * 32,
-              age: 0,
-              maxAge: specs.duration,
-              soakLeft: specs.soak,
-              soakMax: specs.soak,
-              hitFlash: 0,
-              level: decoyLv
-            });
-            es.decoyCooldown = specs.cooldown;
-            this.particles.ripple(hx, hy, 56, 7, '#a985f5', 0.32);
-            this.particles.callout(hx, hy - 22, 'HOLO DECOY', '#b89cff', 0.85, 0.7);
-            sound.playShieldBlock();
           }
         }
       }
     }
 
-    // 6. Welder Drone — escort repair bot welding shield & patching hull when unhit
-    const welderLv = getEquipmentLevel(p, 'repair_drone');
-    if (welderLv > 0) {
-      const specs = getWelderSpecs(welderLv);
+    // 6. Welder Drone — 1 or 2 opposite-orbiting escort repair bots welding shield & hull!
+    const welderInsts = getEquipmentInstances(p, 'repair_drone');
+    if (welderInsts.length > 0) {
       const bloodPact = p.modules.includes('blood_pact');
-      es.welderOrbitAngle += dtReal * (es.welderBeamTimer > 0 ? 1.15 : 2.1);
-      const orbitDist = es.welderBeamTimer > 0 ? 31 : 39;
-      const goalX = p.x + Math.cos(es.welderOrbitAngle) * orbitDist;
-      const goalY = p.y + Math.sin(es.welderOrbitAngle) * orbitDist;
-      if (!es.welderInitialized) {
-        es.welderX = goalX;
-        es.welderY = goalY;
-        es.welderInitialized = true;
-      } else {
-        const k = Math.min(1, dtReal * 10);
-        es.welderX += (goalX - es.welderX) * k;
-        es.welderY += (goalY - es.welderY) * k;
-      }
-
-      es.welderBeamTimer = Math.max(0, es.welderBeamTimer - dtReal);
-      es.welderSparkTimer = Math.max(0, es.welderSparkTimer - dtReal);
-      es.welderShieldDelay = Math.max(0, es.welderShieldDelay - dtReal);
       const weldSpeedMult = (p.inStillpoint ? 1.5 : 1) * (bloodPact ? 1.3 : 1);
-      es.welderHullTimer += dtReal * weldSpeedMult;
-
-      let activelyWelding = false;
-      if (!bloodPact && p.maxShield > 0 && p.shield < p.maxShield && es.welderShieldDelay <= 0) {
-        p.shield = Math.min(p.maxShield, p.shield + specs.shieldPerSec * dtReal);
-        es.welderBeamTimer = Math.max(es.welderBeamTimer, 0.16);
-        activelyWelding = true;
-      }
-      if (p.hp < p.maxHp && es.welderHullTimer >= specs.weldInterval) {
-        es.welderHullTimer = 0;
-        const healed = this.healPlayer(specs.hpHeal);
-        if (healed > 0) {
-          es.welderBeamTimer = 0.65;
-          activelyWelding = true;
-          this.particles.burst(p.x, p.y, '#68d68a', 7, 35, 115, 2.0, 0.28);
-          this.particles.burst(p.x, p.y, '#fff2b0', 4, 45, 130, 1.8, 0.22);
-          this.particles.callout(p.x, p.y - 32, `+${healed} WELD`, '#68d68a', 0.9, 0.72);
+      for (let idx = 0; idx < welderInsts.length; idx++) {
+        const specs = getWelderSpecs(welderInsts[idx].level);
+        const w = es.welders[idx];
+        w.orbitAngle += dtReal * (w.beamTimer > 0 ? 1.15 : 2.1);
+        const orbitDist = w.beamTimer > 0 ? 31 : 39;
+        const goalX = p.x + Math.cos(w.orbitAngle) * orbitDist;
+        const goalY = p.y + Math.sin(w.orbitAngle) * orbitDist;
+        if (!w.initialized) {
+          w.x = goalX;
+          w.y = goalY;
+          w.initialized = true;
+        } else {
+          const k = Math.min(1, dtReal * 10);
+          w.x += (goalX - w.x) * k;
+          w.y += (goalY - w.y) * k;
         }
-      }
-      if (activelyWelding && es.welderSparkTimer <= 0) {
-        es.welderSparkTimer = 0.18;
-        this.particles.burst(
-          p.x + (es.welderX - p.x) * 0.35,
-          p.y + (es.welderY - p.y) * 0.35,
-          '#9ef7d4',
-          2,
-          25,
-          80,
-          1.6,
-          0.18
-        );
-      }
 
-      const desiredAng =
-        es.welderBeamTimer > 0
-          ? Math.atan2(p.y - es.welderY, p.x - es.welderX)
-          : es.welderOrbitAngle + Math.PI / 2;
-      es.welderAngle += this.normalizeAngleDiff(desiredAng - es.welderAngle) * Math.min(1, dtReal * 14);
+        w.beamTimer = Math.max(0, w.beamTimer - dtReal);
+        w.sparkTimer = Math.max(0, w.sparkTimer - dtReal);
+        w.shieldDelay = Math.max(0, w.shieldDelay - dtReal);
+        w.hullTimer += dtReal * weldSpeedMult;
+
+        let activelyWelding = false;
+        if (!bloodPact && p.maxShield > 0 && p.shield < p.maxShield && w.shieldDelay <= 0) {
+          p.shield = Math.min(p.maxShield, p.shield + specs.shieldPerSec * dtReal);
+          w.beamTimer = Math.max(w.beamTimer, 0.16);
+          activelyWelding = true;
+        }
+        if (p.hp < p.maxHp && w.hullTimer >= specs.weldInterval) {
+          w.hullTimer = 0;
+          const healed = this.healPlayer(specs.hpHeal);
+          if (healed > 0) {
+            w.beamTimer = 0.65;
+            activelyWelding = true;
+            this.particles.burst(p.x, p.y, '#68d68a', 7, 35, 115, 2.0, 0.28);
+            this.particles.burst(p.x, p.y, '#fff2b0', 4, 45, 130, 1.8, 0.22);
+            this.particles.callout(p.x, p.y - 32, `+${healed} WELD`, '#68d68a', 0.9, 0.72);
+          }
+        }
+        if (activelyWelding && w.sparkTimer <= 0) {
+          w.sparkTimer = 0.18;
+          this.particles.burst(
+            p.x + (w.x - p.x) * 0.35,
+            p.y + (w.y - p.y) * 0.35,
+            '#9ef7d4',
+            2,
+            25,
+            80,
+            1.6,
+            0.18
+          );
+        }
+
+        const desiredAng =
+          w.beamTimer > 0
+            ? Math.atan2(p.y - w.y, p.x - w.x)
+            : w.orbitAngle + Math.PI / 2;
+        w.angle += this.normalizeAngleDiff(desiredAng - w.angle) * Math.min(1, dtReal * 14);
+      }
     }
   }
 
@@ -3481,8 +3569,8 @@ export class StillpointGame {
             e.corrodeTimer = Math.max(e.corrodeTimer ?? 0, 3.5);
           }
           const paintedCrit =
-            e.paintedTimer && e.paintedTimer > 0 && e.paintedLevel
-              ? getTargetPainterSpecs(e.paintedLevel).critBonus
+            e.paintedTimer && e.paintedTimer > 0
+              ? (e.paintedCritBonus ?? (e.paintedLevel ? getTargetPainterSpecs(e.paintedLevel).critBonus : 0))
               : 0;
           const effCritChance = overclockCrit ? 1 : Math.min(1, this.player.critChance + paintedCrit);
           const smoothCritMult = 1 + effCritChance * (this.player.critMult - 1);
@@ -3814,8 +3902,8 @@ export class StillpointGame {
 
           // Auto-crit in Overclock Core Stillpoint when Core activated (+ Target Painter painted crit bonus)
           const paintedCrit =
-            e.paintedTimer && e.paintedTimer > 0 && e.paintedLevel
-              ? getTargetPainterSpecs(e.paintedLevel).critBonus
+            e.paintedTimer && e.paintedTimer > 0
+              ? (e.paintedCritBonus ?? (e.paintedLevel ? getTargetPainterSpecs(e.paintedLevel).critBonus : 0))
               : 0;
           const isCrit =
             (this.coreId === 'overclock' && this.player.inStillpoint && this.player.coreActiveThisHold) ||
@@ -4009,13 +4097,13 @@ export class StillpointGame {
     const hurtR = p.inStillpoint ? 4.5 : 8.0;
     const grazeR = p.grazeRadius;
     const hasDeflectAura = p.inStillpoint && p.relics.includes('ricochet_aura');
-    const jammerLv = getEquipmentLevel(p, 'ecm_jammer');
-    const jammerSpecs = jammerLv > 0 ? getEcmJammerSpecs(jammerLv) : null;
+    const jammerSpecs = getCombinedEcmSpecs(p);
     const jammerR = jammerSpecs ? jammerSpecs.radius * (p.inStillpoint ? 1.22 : 1) : 0;
     const jammerR2 = jammerR * jammerR;
-    const aegisLv = getEquipmentLevel(p, 'aegis_projector');
-    const aegisSpecs = aegisLv > 0 ? getAegisSpecs(aegisLv) : null;
-    const aegisHalfArc = aegisSpecs ? aegisSpecs.halfArcRad + (p.inStillpoint ? 0.22 : 0) : 0;
+    const aegisInsts = getEquipmentInstances(p, 'aegis_projector');
+    const aegisHalfArcs = aegisInsts.map(
+      (inst) => getAegisSpecs(inst.level).halfArcRad + (p.inStillpoint ? 0.22 : 0)
+    );
 
     for (let i = this.enemyBullets.length - 1; i >= 0; i--) {
       if (this.phase !== 'playing') break;
@@ -4146,23 +4234,30 @@ export class StillpointGame {
         continue;
       }
 
-      // Aegis Buckler directional front shield arc absorbs bullets ahead of the ship!
-      if (aegisSpecs && p.equipState.aegisCharges > 0 && d2 >= 14 * 14 && d2 <= 42 * 42) {
+      // Aegis Buckler directional shield arc(s) absorb bullets ahead (and behind if twin-mounted!)
+      if (aegisInsts.length > 0 && d2 >= 14 * 14 && d2 <= 42 * 42) {
         const bAng = Math.atan2(dy, dx);
-        const diff = Math.abs(this.normalizeAngleDiff(bAng - p.equipState.aegisAngle));
-        if (diff <= aegisHalfArc) {
-          p.equipState.aegisCharges--;
-          p.equipState.aegisHitFlash = 1;
-          this.enemyBullets.splice(i, 1);
-          this.particles.burst(b.x, b.y, '#62c4ff', 6, 45, 140, 2.2, 0.24);
-          this.particles.ripple(b.x, b.y, 24, 5, '#b8e8ff', 0.18);
-          if (p.inStillpoint) {
-            p.kineticCharge = Math.min(p.maxKineticCharge, p.kineticCharge + 3);
+        let blockedByAegis = false;
+        for (let ai = 0; ai < aegisInsts.length; ai++) {
+          const m = p.equipState.aegisMounts[ai];
+          if (m.charges <= 0) continue;
+          const diff = Math.abs(this.normalizeAngleDiff(bAng - m.angle));
+          if (diff <= aegisHalfArcs[ai]) {
+            m.charges--;
+            m.hitFlash = 1;
+            this.enemyBullets.splice(i, 1);
+            this.particles.burst(b.x, b.y, '#62c4ff', 6, 45, 140, 2.2, 0.24);
+            this.particles.ripple(b.x, b.y, 24, 5, '#b8e8ff', 0.18);
+            if (p.inStillpoint) {
+              p.kineticCharge = Math.min(p.maxKineticCharge, p.kineticCharge + 3);
+            }
+            sound.playShieldBlock();
+            bridge.haptic('light');
+            blockedByAegis = true;
+            break;
           }
-          sound.playShieldBlock();
-          bridge.haptic('light');
-          continue;
         }
+        if (blockedByAegis) continue;
       }
 
       const hitDist = hurtR + b.radius * 0.72;
@@ -4578,10 +4673,13 @@ export class StillpointGame {
     const gildedDelta = p.relics.includes('golden_greed')
       ? Math.min(0.55, Math.floor(this.stats.shardsEarned / 12) * 0.01)
       : 0;
-    const paintedSpecs =
-      enemy.paintedTimer && enemy.paintedTimer > 0 && enemy.paintedLevel
-        ? getTargetPainterSpecs(enemy.paintedLevel)
-        : null;
+    const paintedActive = Boolean(enemy.paintedTimer && enemy.paintedTimer > 0);
+    const paintedDmgBonus = paintedActive
+      ? (enemy.paintedDmgBonus ?? (enemy.paintedLevel ? getTargetPainterSpecs(enemy.paintedLevel).dmgBonus : 0))
+      : 0;
+    const paintedCritBonus = paintedActive
+      ? (enemy.paintedCritBonus ?? (enemy.paintedLevel ? getTargetPainterSpecs(enemy.paintedLevel).critBonus : 0))
+      : 0;
     const condScale = Math.max(
       0.65,
       1 +
@@ -4589,7 +4687,7 @@ export class StillpointGame {
         (enemy.burnTimer && enemy.burnTimer > 0 ? 0.15 : 0) +
         (enemy.chillTimer && enemy.chillTimer > 0 ? p.slowDmgMult - 1 : 0) +
         (enemy.catalystMark && enemy.catalystMark > 0 ? 0.25 : 0) +
-        (paintedSpecs ? paintedSpecs.dmgBonus : 0) +
+        paintedDmgBonus +
         rangeDelta +
         redlineDelta +
         gildedDelta
@@ -4618,7 +4716,7 @@ export class StillpointGame {
     let didCrit = alreadyCrit ? isCrit : false;
     let critScale = 1;
     if (!alreadyCrit && !isDot) {
-      const effCrit = Math.min(1, p.critChance + (paintedSpecs ? paintedSpecs.critBonus : 0));
+      const effCrit = Math.min(1, p.critChance + paintedCritBonus);
       const rolledCrit =
         (sourceKey !== 'core' && this.coreId === 'overclock' && p.inStillpoint && p.coreActiveThisHold) ||
         Math.random() < effCrit;
@@ -5150,7 +5248,7 @@ export class StillpointGame {
     p.hitFlash = 1;
     p.grazeCombo = 0;
     p.kineticShieldDelay = 4.0;
-    p.equipState.welderShieldDelay = 1.5;
+    for (const w of p.equipState.welders) w.shieldDelay = 1.5;
 
     // Kinetic Barrier overshield absorbs hits first!
     if (p.kineticOvershield > 0) {
@@ -5188,7 +5286,7 @@ export class StillpointGame {
     }
 
     if (dmg > 0) {
-      p.equipState.welderHullTimer = 0;
+      for (const w of p.equipState.welders) w.hullTimer = 0;
     }
     p.hp = Math.max(0, p.hp - dmg);
 

@@ -1,4 +1,11 @@
-import { EquipmentDef, EquipmentId, EquipmentRuntimeState, PlayerState, UpgradeChoice } from '../types';
+import {
+  EquipmentDef,
+  EquipmentId,
+  EquipmentRuntimeState,
+  OwnedEquipment,
+  PlayerState,
+  UpgradeChoice
+} from '../types';
 
 export const MAX_EQUIPMENT_SLOTS = 2;
 
@@ -20,12 +27,12 @@ export const EQUIPMENT: Record<EquipmentId, EquipmentDef> = {
     id: 'target_painter',
     name: 'Target Painter',
     accent: '#f0b84e',
-    shortDesc: 'Laser designator locks onto bosses & heavies (+damage & crit)',
+    shortDesc: 'Laser designator directs all weapon fire onto priority threats (+damage & crit)',
     stillpointShort: 'Locks up to 2 threats at once',
     levelNotes: [
-      'Painted threat takes +22% damage & +10% crit chance (2 targets in slow-mo)',
-      'Painted threat takes +32% damage & +15% crit chance',
-      'Painted threat takes +42% damage & +20% crit chance'
+      'Directs weapon lock +22% damage & +10% crit (2 targets in slow-mo)',
+      'Directs weapon lock +32% damage & +15% crit',
+      'Directs weapon lock +42% damage & +20% crit'
     ],
     maxLevel: 3
   },
@@ -83,6 +90,15 @@ export const EQUIPMENT: Record<EquipmentId, EquipmentDef> = {
   }
 };
 
+export const TWIN_MOUNT_LINES: Record<EquipmentId, string> = {
+  ciws_turret: 'Twin wingtip CIWS — fires independently at separate incoming rounds',
+  target_painter: 'Twin wingtip lasers — paints 2 threats (or double-locks bosses for +50% bonus)',
+  ecm_jammer: 'Dual counter-rotating dishes — wider field & stronger bullet/fire slow',
+  aegis_projector: 'Second rear-flank buckler — independent shield arc covering your back',
+  holo_decoy: 'Twin decoy launchers — up to 2 holograms active simultaneously on both flanks',
+  repair_drone: 'Second escort repair bot — orbits opposite side with independent welding'
+};
+
 export const EQUIPMENT_ORDER: EquipmentId[] = [
   'ciws_turret',
   'target_painter',
@@ -94,35 +110,71 @@ export const EQUIPMENT_ORDER: EquipmentId[] = [
 
 export function createInitialEquipmentState(): EquipmentRuntimeState {
   return {
-    ciwsAngle: -Math.PI / 2,
-    ciwsCooldown: 0.25,
-    ciwsRecoil: 0,
-    ciwsMuzzleFlash: 0,
-    painterAngle: -Math.PI / 2,
-    paintedEnemyIds: [],
+    ciwsMounts: [
+      { angle: -Math.PI / 2, cooldown: 0.25, recoil: 0, muzzleFlash: 0 },
+      { angle: -Math.PI / 2, cooldown: 0.45, recoil: 0, muzzleFlash: 0 }
+    ],
+    painterAngles: [-Math.PI / 2, -Math.PI / 2],
+    paintedLinks: [],
     jammerAngle: 0,
+    jammerAngle2: Math.PI,
     jammerPulsePhase: 0,
-    aegisAngle: -Math.PI / 2,
-    aegisCharges: 2,
-    aegisMaxCharges: 2,
-    aegisRechargeTimer: 0,
-    aegisRechargeDuration: 3.2,
-    aegisHitFlash: 0,
-    decoyCooldown: 2.5,
-    welderX: 0,
-    welderY: 0,
-    welderAngle: -Math.PI / 2,
-    welderOrbitAngle: 0.7,
-    welderShieldDelay: 0,
-    welderHullTimer: 0,
-    welderBeamTimer: 0,
-    welderSparkTimer: 0,
-    welderInitialized: false
+    aegisMounts: [
+      {
+        angle: -Math.PI / 2,
+        charges: 2,
+        maxCharges: 2,
+        rechargeTimer: 0,
+        rechargeDuration: 3.2,
+        hitFlash: 0
+      },
+      {
+        angle: Math.PI / 2,
+        charges: 2,
+        maxCharges: 2,
+        rechargeTimer: 0,
+        rechargeDuration: 3.2,
+        hitFlash: 0
+      }
+    ],
+    decoyCooldowns: [2.5, 4.5],
+    welders: [
+      {
+        x: 0,
+        y: 0,
+        angle: -Math.PI / 2,
+        orbitAngle: 0.7,
+        shieldDelay: 0,
+        hullTimer: 0,
+        beamTimer: 0,
+        sparkTimer: 0,
+        initialized: false
+      },
+      {
+        x: 0,
+        y: 0,
+        angle: -Math.PI / 2,
+        orbitAngle: 0.7 + Math.PI,
+        shieldDelay: 0,
+        hullTimer: 0,
+        beamTimer: 0,
+        sparkTimer: 0,
+        initialized: false
+      }
+    ]
   };
 }
 
+export function getEquipmentInstances(player: PlayerState, id: EquipmentId): OwnedEquipment[] {
+  return player.equipment.filter((e) => e.id === id);
+}
+
 export function getEquipmentLevel(player: PlayerState, id: EquipmentId): number {
-  return player.equipment.find((e) => e.id === id)?.level ?? 0;
+  let maxLv = 0;
+  for (const e of player.equipment) {
+    if (e.id === id && e.level > maxLv) maxLv = e.level;
+  }
+  return maxLv;
 }
 
 export function getCiwsSpecs(level: number): { range: number; cooldown: number; burst: number } {
@@ -132,15 +184,39 @@ export function getCiwsSpecs(level: number): { range: number; cooldown: number; 
 }
 
 export function getTargetPainterSpecs(level: number): { dmgBonus: number; critBonus: number; range: number } {
-  if (level >= 3) return { dmgBonus: 0.42, critBonus: 0.2, range: 460 };
-  if (level === 2) return { dmgBonus: 0.32, critBonus: 0.15, range: 430 };
-  return { dmgBonus: 0.22, critBonus: 0.1, range: 400 };
+  if (level >= 3) return { dmgBonus: 0.42, critBonus: 0.2, range: 400 };
+  if (level === 2) return { dmgBonus: 0.32, critBonus: 0.15, range: 370 };
+  return { dmgBonus: 0.22, critBonus: 0.1, range: 340 };
 }
 
 export function getEcmJammerSpecs(level: number): { radius: number; bulletSlow: number; fireSlow: number } {
   if (level >= 3) return { radius: 206, bulletSlow: 0.34, fireSlow: 0.32 };
   if (level === 2) return { radius: 178, bulletSlow: 0.26, fireSlow: 0.24 };
   return { radius: 150, bulletSlow: 0.18, fireSlow: 0.16 };
+}
+
+export function getCombinedEcmSpecs(
+  player: PlayerState
+): { radius: number; bulletSlow: number; fireSlow: number; count: number; maxLevel: number } | null {
+  const inst = getEquipmentInstances(player, 'ecm_jammer');
+  if (inst.length === 0) return null;
+  if (inst.length === 1) {
+    const s = getEcmJammerSpecs(inst[0].level);
+    return { ...s, count: 1, maxLevel: inst[0].level };
+  }
+  const s1 = getEcmJammerSpecs(inst[0].level);
+  const s2 = getEcmJammerSpecs(inst[1].level);
+  const hiBullet = Math.max(s1.bulletSlow, s2.bulletSlow);
+  const loBullet = Math.min(s1.bulletSlow, s2.bulletSlow);
+  const hiFire = Math.max(s1.fireSlow, s2.fireSlow);
+  const loFire = Math.min(s1.fireSlow, s2.fireSlow);
+  return {
+    radius: Math.max(s1.radius, s2.radius) + 34,
+    bulletSlow: Math.min(0.46, hiBullet + loBullet * 0.55),
+    fireSlow: Math.min(0.46, hiFire + loFire * 0.55),
+    count: 2,
+    maxLevel: Math.max(inst[0].level, inst[1].level)
+  };
 }
 
 export function getAegisSpecs(level: number): { maxCharges: number; rechargeSec: number; halfArcRad: number } {
@@ -163,46 +239,57 @@ export function getWelderSpecs(level: number): { shieldPerSec: number; weldInter
 
 export function generateDropPodChoices(player: PlayerState, count = 3): UpgradeChoice[] {
   const pool: Array<{ choice: UpgradeChoice; weight: number }> = [];
+  const hasTwinPair =
+    player.equipment.length === 2 && player.equipment[0].id === player.equipment[1].id;
 
-  // Upgrades for currently mounted Ship Equipment (Lv 1 -> 2 -> 3)
-  for (const owned of player.equipment) {
+  // 1. Upgrades for currently mounted Ship Equipment slots (Lv 1 -> 2 -> 3)
+  // Deduplicate identical (id, level) pairs so two identical Lv1 mounts don't repeat the same card
+  const seenUpgradeKeys = new Set<string>();
+  for (let slotIdx = 0; slotIdx < player.equipment.length; slotIdx++) {
+    const owned = player.equipment[slotIdx];
     const def = EQUIPMENT[owned.id];
-    if (owned.level < def.maxLevel) {
-      const nextLv = owned.level + 1;
-      pool.push({
-        weight: player.equipment.length >= MAX_EQUIPMENT_SLOTS ? 22 : 14,
-        choice: {
-          kind: 'equipment',
-          id: `eq:${owned.id}`,
-          title: def.name,
-          line: def.levelNotes[nextLv - 1] ?? def.shortDesc,
-          accent: def.accent,
-          iconKey: `aux_${owned.id}`,
-          level: nextLv,
-          maxLevel: def.maxLevel,
-          equipmentId: owned.id
-        }
-      });
-    }
+    if (owned.level >= def.maxLevel) continue;
+    const dedupeKey = `${owned.id}:${owned.level}`;
+    if (seenUpgradeKeys.has(dedupeKey)) continue;
+    seenUpgradeKeys.add(dedupeKey);
+
+    const nextLv = owned.level + 1;
+    const labelSuffix = hasTwinPair ? ` #${slotIdx + 1}` : '';
+    pool.push({
+      weight: player.equipment.length >= MAX_EQUIPMENT_SLOTS ? 22 : 14,
+      choice: {
+        kind: 'equipment',
+        id: `eq_up:${slotIdx}:${owned.id}`,
+        title: `${def.name}${labelSuffix}`,
+        line: def.levelNotes[nextLv - 1] ?? def.shortDesc,
+        accent: def.accent,
+        iconKey: `aux_${owned.id}`,
+        level: nextLv,
+        maxLevel: def.maxLevel,
+        equipmentId: owned.id,
+        equipmentSlotIndex: slotIdx
+      }
+    });
   }
 
-  // New Ship Equipment options while an AUX slot is still open
+  // 2. New Ship Equipment options (including Twin Mounts!) while an AUX slot is still open
   if (player.equipment.length < MAX_EQUIPMENT_SLOTS) {
     for (const eid of EQUIPMENT_ORDER) {
-      if (player.equipment.some((e) => e.id === eid)) continue;
       const def = EQUIPMENT[eid];
+      const alreadyOwned = player.equipment.some((e) => e.id === eid);
       pool.push({
-        weight: 10,
+        weight: alreadyOwned ? 12 : 10,
         choice: {
           kind: 'equipment',
-          id: `eq:${eid}`,
+          id: alreadyOwned ? `eq_twin:${eid}` : `eq_new:${eid}`,
           title: def.name,
-          line: def.levelNotes[0],
+          line: alreadyOwned ? TWIN_MOUNT_LINES[eid] : def.levelNotes[0],
           accent: def.accent,
           iconKey: `aux_${eid}`,
           level: 1,
           maxLevel: def.maxLevel,
-          isNew: true,
+          isNew: !alreadyOwned,
+          isTwinMount: alreadyOwned,
           equipmentId: eid
         }
       });
@@ -212,7 +299,6 @@ export function generateDropPodChoices(player: PlayerState, count = 3): UpgradeC
   const selected: UpgradeChoice[] = [];
   const remaining = [...pool];
 
-  // If the player has 1 system that can be upgraded AND an open slot, try to offer both an upgrade and new gear
   while (selected.length < count && remaining.length > 0) {
     const totalW = remaining.reduce((sum, item) => sum + item.weight, 0);
     let roll = Math.random() * totalW;

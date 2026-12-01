@@ -338,9 +338,11 @@ export function renderUpgradeDraftHtml(
                   : 'Weapon';
       const tag = c.isOverclocked
         ? '+2 LV'
-        : c.isNew && !c.pairIconKey
-          ? `New ${kindLabel}`
-          : kindLabel;
+        : c.isTwinMount
+          ? 'Twin AUX'
+          : c.isNew && !c.pairIconKey
+            ? `New ${kindLabel}`
+            : kindLabel;
       const pairHtml = c.pairIconKey
         ? `<span class="pair-badge" title="Evolution pair">+${artIconImg(c.pairIconKey, 14)}</span>`
         : '';
@@ -384,10 +386,12 @@ export function renderUpgradeDraftHtml(
                   : 'var(--ink)';
       const tagStyle = c.isOverclocked
         ? 'color:#f47a72'
-        : c.kind === 'equipment'
-          ? 'color:#52d6e8'
-          : c.kind === 'passive'
-            ? 'color:var(--accent)'
+        : c.isTwinMount
+          ? 'color:#f0bc42'
+          : c.kind === 'equipment'
+            ? 'color:#52d6e8'
+            : c.kind === 'passive'
+              ? 'color:var(--accent)'
             : '';
       return `
         <button class="draft-card ${cardClass}" data-choice="${c.id}">

@@ -480,6 +480,8 @@ export interface UpgradeChoice {
   passiveId?: PassiveId;
   relicId?: RelicId;
   equipmentId?: EquipmentId;
+  equipmentSlotIndex?: number;
+  isTwinMount?: boolean;
 }
 
 export interface HoloDecoy {
@@ -496,32 +498,45 @@ export interface HoloDecoy {
   level: number;
 }
 
+export interface CiwsMountState {
+  angle: number;
+  cooldown: number;
+  recoil: number;
+  muzzleFlash: number;
+  tracer?: { x1: number; y1: number; x2: number; y2: number; timer: number };
+}
+
+export interface AegisMountState {
+  angle: number;
+  charges: number;
+  maxCharges: number;
+  rechargeTimer: number;
+  rechargeDuration: number;
+  hitFlash: number;
+}
+
+export interface WelderMountState {
+  x: number;
+  y: number;
+  angle: number;
+  orbitAngle: number;
+  shieldDelay: number;
+  hullTimer: number;
+  beamTimer: number;
+  sparkTimer: number;
+  initialized: boolean;
+}
+
 export interface EquipmentRuntimeState {
-  ciwsAngle: number;
-  ciwsCooldown: number;
-  ciwsRecoil: number;
-  ciwsMuzzleFlash: number;
-  ciwsTracer?: { x1: number; y1: number; x2: number; y2: number; timer: number };
-  painterAngle: number;
-  paintedEnemyIds: number[];
+  ciwsMounts: [CiwsMountState, CiwsMountState];
+  painterAngles: [number, number];
+  paintedLinks: Array<{ mountIdx: number; enemyId: number }>;
   jammerAngle: number;
+  jammerAngle2: number;
   jammerPulsePhase: number;
-  aegisAngle: number;
-  aegisCharges: number;
-  aegisMaxCharges: number;
-  aegisRechargeTimer: number;
-  aegisRechargeDuration: number;
-  aegisHitFlash: number;
-  decoyCooldown: number;
-  welderX: number;
-  welderY: number;
-  welderAngle: number;
-  welderOrbitAngle: number;
-  welderShieldDelay: number;
-  welderHullTimer: number;
-  welderBeamTimer: number;
-  welderSparkTimer: number;
-  welderInitialized: boolean;
+  aegisMounts: [AegisMountState, AegisMountState];
+  decoyCooldowns: [number, number];
+  welders: [WelderMountState, WelderMountState];
 }
 
 export interface BlinkDecoy {
@@ -735,6 +750,8 @@ export interface Enemy {
   catalystMark?: number;
   paintedTimer?: number;
   paintedLevel?: number;
+  paintedDmgBonus?: number;
+  paintedCritBonus?: number;
   jammedTimer?: number;
   stunTimer?: number;
   shardSpillCooldown?: number;

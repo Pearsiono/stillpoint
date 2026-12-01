@@ -1,5 +1,5 @@
 import { SECTORS } from '../data/sectors';
-import { getEcmJammerSpecs, getEquipmentLevel } from '../data/equipment';
+import { getCombinedEcmSpecs } from '../data/equipment';
 import { PACT_IDS } from '../data/upgrades';
 import {
   BossEnclosure,
@@ -454,10 +454,11 @@ function pickWaveEnemy(t: number, isElite: boolean, sectorId: SectorId): EnemyKi
 
 export function updateEnemies(ctx: EnemyWorldContext, dtWorld: number): void {
   const { player, enemies, enclosure, holoDecoys } = ctx;
-  const jammerLv = getEquipmentLevel(player, 'ecm_jammer');
-  const jammerSpecs = jammerLv > 0 ? getEcmJammerSpecs(jammerLv) : null;
+  const jammerSpecs = getCombinedEcmSpecs(player);
   const jammerR = jammerSpecs ? jammerSpecs.radius * (player.inStillpoint ? 1.22 : 1) : 0;
   const jammerR2 = jammerR * jammerR;
+  const jammerDisruptsSnipers =
+    jammerSpecs !== null && (jammerSpecs.maxLevel >= 3 || jammerSpecs.count >= 2);
 
   for (const e of [...enemies]) {
     if (e.hp <= 0) continue;
@@ -494,7 +495,11 @@ export function updateEnemies(ctx: EnemyWorldContext, dtWorld: number): void {
     }
     if (e.paintedTimer && e.paintedTimer > 0) {
       e.paintedTimer = Math.max(0, e.paintedTimer - dtWorld);
-      if (e.paintedTimer <= 0) e.paintedLevel = 0;
+      if (e.paintedTimer <= 0) {
+        e.paintedLevel = 0;
+        e.paintedDmgBonus = 0;
+        e.paintedCritBonus = 0;
+      }
     }
     if (e.stunTimer && e.stunTimer > 0) {
       e.stunTimer = Math.max(0, e.stunTimer - dtWorld);
@@ -638,7 +643,7 @@ export function updateEnemies(ctx: EnemyWorldContext, dtWorld: number): void {
         e.vx = (dx / dist) * e.speed * factor;
         e.vy = (dy / dist) * e.speed * factor;
         if (e.telegraphTimer !== undefined && e.telegraphTimer > 0) {
-          const sniperSlow = jammerLv >= 3 && inJammer ? 0.65 : 1;
+          const sniperSlow = jammerDisruptsSnipers && inJammer ? 0.65 : 1;
           e.telegraphTimer -= dtWorld * sniperSlow;
           e.vx *= 0.2;
           e.vy *= 0.2;

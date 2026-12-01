@@ -114,7 +114,11 @@ export function findNearestEnemy(
     const dy = e.y - y;
     const d2 = dx * dx + dy * dy;
     if (d2 > maxDist * maxDist) continue;
-    const score = preferBoss && (e.isBoss || e.isElite) ? d2 * 0.25 : d2;
+    let score = preferBoss && (e.isBoss || e.isElite) ? d2 * 0.25 : d2;
+    // Target Painter laser designator commands auto-aim focus onto painted threats!
+    if (e.paintedTimer && e.paintedTimer > 0) {
+      score = Math.min(score, d2 * (e.isBoss || e.isElite ? 0.05 : 0.08));
+    }
     if (score < bestScore) {
       bestScore = score;
       best = e;
