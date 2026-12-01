@@ -1115,7 +1115,7 @@ export class WastelandRenderer {
 
       // Rail Collapse Core: show charging directional beam sightline aimed at nearest boss/elite!
       if (state.coreId === 'singularity_lance' && player.railChargeTime > 0.02) {
-        const chargePct = Math.min(1, player.railChargeTime / 1.4);
+        const chargePct = Math.min(1, player.railChargeTime / 1.1);
         const tgt = findNearestEnemy(player.x, player.y, state.enemies, 680, true);
         const aimAng = tgt ? Math.atan2(tgt.y - player.y, tgt.x - player.x) : player.facingAngle;
         ctx.save();
@@ -1125,7 +1125,7 @@ export class WastelandRenderer {
         ctx.setLineDash([12, 8]);
         ctx.beginPath();
         ctx.moveTo(0, 0);
-        ctx.lineTo(Math.cos(aimAng) * 620, Math.sin(aimAng) * 620);
+        ctx.lineTo(Math.cos(aimAng) * 680, Math.sin(aimAng) * 680);
         ctx.stroke();
         ctx.setLineDash([]);
         ctx.restore();
@@ -2470,6 +2470,7 @@ export class WastelandRenderer {
 
         // Crisp holographic scanlines across the decoy silhouette
         ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = 1;
         ctx.strokeStyle = `rgba(148, 242, 255, ${(0.45 + hd.hitFlash * 0.4) * fade})`;
         ctx.lineWidth = 1.2;
         const scanOff = (state.realTime * 24) % 6;
@@ -2619,18 +2620,19 @@ export class WastelandRenderer {
       const mountY = p.y - sinF * 21;
       const jamArt = sprites.getArt('deploy_aux_jammer');
       const jamShadow = sprites.getShadow('deploy_aux_jammer');
+      const rot = es.jammerAngle + Math.PI / 2;
       const sz = 22;
       ctx.save();
       ctx.translate(mountX, mountY);
       if (jamShadow) {
         ctx.save();
         ctx.translate(2.5, 4);
-        ctx.rotate(es.jammerAngle);
+        ctx.rotate(rot);
         ctx.globalAlpha = 0.55;
         ctx.drawImage(jamShadow, -sz / 2, -sz / 2, sz, sz);
         ctx.restore();
       }
-      ctx.rotate(es.jammerAngle);
+      ctx.rotate(rot);
       if (jamArt) {
         ctx.drawImage(jamArt, -sz / 2, -sz / 2, sz, sz);
       }

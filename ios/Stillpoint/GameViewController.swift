@@ -178,6 +178,8 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
     }
 
     private var isPresentingAd = false
+    private var adRetryAttempt = 0
+    private var didPauseForGameCenterAuth = false
 
     deinit {
         NotificationCenter.default.removeObserver(self)
@@ -185,6 +187,7 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
 
     func onAppBecameActive() {
         guard appStoreServicesEnabled else { return }
+        adRetryAttempt = 0
         if adsBootStarted {
             if adsSdkStarted && ConsentInformation.shared.canRequestAds && rewardedAd == nil && !isLoadingAd && !isPresentingAd {
                 loadRewardedAd()
@@ -209,19 +212,38 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
 
     private func gatherConsentAndStartAds() {
         let parameters = RequestParameters()
-        ConsentInformation.shared.requestConsentInfoUpdate(with: parameters) { [weak self] _ in
+        ConsentInformation.shared.requestConsentInfoUpdate(with: parameters) { [weak self] error in
             guard let self = self else { return }
             Task { @MainActor [weak self] in
                 guard let self = self else { return }
+                if error != nil && !ConsentInformation.shared.canRequestAds {
+                    // Offline or transient UMP failure: allow retry next time app becomes active or player requests an ad
+                    self.adsBootStarted = false
+                    return
+                }
                 var waits = 0
                 while (UIApplication.shared.applicationState != .active || self.presentedViewController != nil) && waits < 30 {
                     waits += 1
                     try? await Task.sleep(nanoseconds: 500_000_000)
                 }
+                if UIApplication.shared.applicationState != .active || self.presentedViewController != nil {
+                    self.adsBootStarted = false
+                    return
+                }
+                let willShowConsent =
+                    ConsentInformation.shared.formStatus == .available &&
+                    ConsentInformation.shared.consentStatus == .required
+                if willShowConsent {
+                    self.notifyLifecycle("resign")
+                }
                 do {
                     try await ConsentForm.loadAndPresentIfRequired(from: self)
                 } catch {
                     // Non-fatal: continue with existing consent state if offline or form unavailable
+                }
+                if willShowConsent {
+                    self.notifyLifecycle("active")
+                    try? await Task.sleep(nanoseconds: 350_000_000)
                 }
                 self.notifyPrivacyOptionsRequired(
                     ConsentInformation.shared.privacyOptionsRequirementStatus == .required
@@ -232,13 +254,15 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
     }
 
     private func requestAttThenStartAds() {
+        guard ConsentInformation.shared.canRequestAds else { return }
         let proceed = { [weak self] in
             guard let self = self else { return }
             if ConsentInformation.shared.canRequestAds {
                 self.startAdsSdk()
             }
         }
-        if ATTrackingManager.trackingAuthorizationStatus == .notDetermined {
+        if ATTrackingManager.trackingAuthorizationStatus == .notDetermined &&
+            UIApplication.shared.applicationState == .active {
             ATTrackingManager.requestTrackingAuthorization { _ in
                 DispatchQueue.main.async {
                     proceed()
@@ -312,6 +336,7 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
                 await MainActor.run {
                     guard let self = self else { return }
                     self.isLoadingAd = false
+                    self.adRetryAttempt = 0
                     self.rewardedAd = loaded
                     self.rewardedAd?.fullScreenContentDelegate = self
                     self.notifyAdReady(true)
@@ -322,8 +347,11 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
                     self.isLoadingAd = false
                     self.rewardedAd = nil
                     self.notifyAdReady(false)
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 15.0) { [weak self] in
-                        self?.loadRewardedAd()
+                    let backoff = min(180.0, 15.0 * pow(2.0, Double(self.adRetryAttempt)))
+                    self.adRetryAttempt = min(4, self.adRetryAttempt + 1)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + backoff) { [weak self] in
+                        guard let self = self, UIApplication.shared.applicationState == .active else { return }
+                        self.loadRewardedAd()
                     }
                 }
             }
@@ -336,6 +364,10 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
             return
         }
         guard ConsentInformation.shared.canRequestAds else {
+            if !adsBootStarted {
+                adsBootStarted = true
+                gatherConsentAndStartAds()
+            }
             let reason = ConsentInformation.shared.privacyOptionsRequirementStatus == .required
                 ? "Update Ad privacy in Settings to enable optional ads."
                 : "Ads unavailable right now."
@@ -463,6 +495,8 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
             if let vc = authVC {
                 DispatchQueue.main.async {
                     if self.presentedViewController == nil {
+                        self.didPauseForGameCenterAuth = true
+                        self.notifyLifecycle("resign")
                         self.present(vc, animated: true)
                     }
                 }
@@ -470,6 +504,10 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
             }
             let ready = player.isAuthenticated
             DispatchQueue.main.async {
+                if self.didPauseForGameCenterAuth {
+                    self.didPauseForGameCenterAuth = false
+                    self.notifyLifecycle("active")
+                }
                 let js = "window.__STILLPOINT_GC_READY__ = \(ready ? "true" : "false"); window.__stillpointOnGameCenterReady && window.__stillpointOnGameCenterReady(\(ready ? "true" : "false"));"
                 self.webView?.evaluateJavaScript(js, completionHandler: nil)
             }
@@ -512,7 +550,8 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
            let key = dict["key"] as? String,
            let value = dict["value"] as? String {
             UserDefaults.standard.set(value, forKey: key)
-            if appStoreServicesEnabled {
+            let shouldSyncCloud = (dict["syncCloud"] as? Bool) ?? true
+            if appStoreServicesEnabled && shouldSyncCloud {
                 NSUbiquitousKeyValueStore.default.set(value, forKey: key)
                 NSUbiquitousKeyValueStore.default.synchronize()
             }
@@ -565,6 +604,26 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
 
     func gameCenterViewControllerDidFinish(_ gameCenterViewController: GKGameCenterViewController) {
         gameCenterViewController.dismiss(animated: true)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard appStoreServicesEnabled else { return }
+        let gcReady = GKLocalPlayer.local.isAuthenticated
+        let adReady = rewardedAd != nil
+        let privacyOpts = ConsentInformation.shared.privacyOptionsRequirementStatus == .required
+        let cloudJson = NSUbiquitousKeyValueStore.default.string(forKey: nativeSaveKey) ?? ""
+        var js = """
+        window.__STILLPOINT_GC_READY__ = \(gcReady ? "true" : "false");
+        window.__stillpointOnGameCenterReady && window.__stillpointOnGameCenterReady(\(gcReady ? "true" : "false"));
+        window.__STILLPOINT_AD_READY__ = \(adReady ? "true" : "false");
+        window.__stillpointOnAdReady && window.__stillpointOnAdReady(\(adReady ? "true" : "false"));
+        window.__STILLPOINT_PRIVACY_OPTIONS__ = \(privacyOpts ? "true" : "false");
+        window.__stillpointOnPrivacyOptionsChange && window.__stillpointOnPrivacyOptionsChange(\(privacyOpts ? "true" : "false"));
+        """
+        if !cloudJson.isEmpty {
+            js += "\nwindow.__stillpointOnCloudSave && window.__stillpointOnCloudSave(\(escapeJSString(cloudJson)));"
+        }
+        webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
     func webView(

@@ -90,6 +90,7 @@ export class ParticleSystem {
       }
       const ang = Math.random() * Math.PI * 2;
       const spd = speedMin + Math.random() * (speedMax - speedMin);
+      const actualLife = life * (0.7 + Math.random() * 0.5);
       this.particles.push({
         x,
         y,
@@ -98,8 +99,8 @@ export class ParticleSystem {
         size: size * (0.7 + Math.random() * 0.6),
         color,
         alpha: 1,
-        life: life * (0.7 + Math.random() * 0.5),
-        maxLife: life,
+        life: actualLife,
+        maxLife: actualLife,
         drag: 0.92,
         shape: Math.random() < 0.65 ? 'spark' : 'dot'
       });
@@ -278,7 +279,7 @@ export class ParticleSystem {
           p.rot += p.vrot * dt;
         }
       }
-      p.alpha = Math.max(0, p.life / p.maxLife);
+      p.alpha = Math.max(0, Math.min(1, p.life / p.maxLife));
     }
 
     for (let i = this.explosions.length - 1; i >= 0; i--) {

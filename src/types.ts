@@ -514,7 +514,8 @@ export interface EquipmentRuntimeState {
   welderY: number;
   welderAngle: number;
   welderOrbitAngle: number;
-  welderNoHitTimer: number;
+  welderShieldDelay: number;
+  welderHullTimer: number;
   welderBeamTimer: number;
   welderSparkTimer: number;
   welderInitialized: boolean;

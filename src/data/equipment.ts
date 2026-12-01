@@ -113,7 +113,8 @@ export function createInitialEquipmentState(): EquipmentRuntimeState {
     welderY: 0,
     welderAngle: -Math.PI / 2,
     welderOrbitAngle: 0.7,
-    welderNoHitTimer: 0,
+    welderShieldDelay: 0,
+    welderHullTimer: 0,
     welderBeamTimer: 0,
     welderSparkTimer: 0,
     welderInitialized: false

@@ -473,6 +473,10 @@ export class StillpointGame {
     this.phase = 'playing';
     this.input.setEnabled(true);
     this.player.hp = this.player.maxHp;
+    if (!this.player.modules.includes('blood_pact')) {
+      this.player.shield = this.player.maxShield;
+    }
+    this.player.invulnTimer = Math.max(this.player.invulnTimer, 0.5);
     this.player.kineticCharge = this.player.maxKineticCharge;
     sound.setGameState(true, false);
     this.particles.callout(this.player.x, this.player.y - 38, 'ENDLESS', '#e5b34c', 1.3, 1.1);
@@ -572,7 +576,7 @@ export class StillpointGame {
     if (picked.curseId) {
       this.player.curses.push(picked.curseId);
       if (picked.curseId === 'blood_tax') {
-        this.player.hp = Math.max(12, Math.round(this.player.hp * 0.8));
+        this.player.hp = Math.min(this.player.hp, Math.max(1, Math.round(this.player.hp * 0.8)));
       }
       this.particles.callout(this.player.x, this.player.y - 36, picked.curseLine ?? '', '#d94842', 0.95, 1.0);
     }
@@ -826,6 +830,9 @@ export class StillpointGame {
     this.nextPodIdx = 0;
     this.endlessPodTimer = 65;
     this.pendingDraftKind = 'level';
+    this.currentChoices = [];
+    this.inExecChain = false;
+    this.inPrismSplit = false;
     this.eventBanner = null;
     this.eventBannerTimer = 0;
     this.meteorWavesLeft = 0;
@@ -1105,12 +1112,14 @@ export class StillpointGame {
         for (const e of [...this.enemies]) {
           if (e.hp > 0 && pointToSegmentDist(e.x, e.y, origin.x, origin.y, player.x, player.y) <= e.radius + 18) {
             this.damageEnemy(e, ghostDmg, '#cf7dff', true);
+            if (this.phase !== 'playing') return;
           }
         }
       }
 
       if (player.coreCooldown <= 0 && player.kineticCharge >= 16) {
         this.activateStillpointCoreEntry();
+        if (this.phase !== 'playing') return;
       }
     }
 
@@ -1177,6 +1186,7 @@ export class StillpointGame {
       this.activateStillpointCoreExit(ventBoost);
       player.coreActiveThisHold = false;
       player.railChargeTime = 0;
+      if (this.phase !== 'playing') return;
     }
 
     const targetBlend = player.inStillpoint ? 1 : 0;
@@ -1231,14 +1241,16 @@ export class StillpointGame {
       (player.surgeTimer > 0 ? 1.18 : 1) *
       (player.frenzyTimer > 0 ? 1.32 : 1) *
       (player.bloodSpeedTimer > 0 ? 1.2 : 1);
+    const isDirectTouch = input.mode === 'touch' && input.controlMode === 'direct';
     const directDelta =
-      input.mode === 'touch' && input.controlMode === 'direct'
+      isDirectTouch && !player.inStillpoint
         ? this.input.consumeDirectDelta()
         : { dx: 0, dy: 0 };
-    const isActivelyMoving = !player.inStillpoint && input.isMoving;
+    const directMoved = isDirectTouch && Math.hypot(directDelta.dx, directDelta.dy) > 0.05;
+    const isActivelyMoving = !player.inStillpoint && (input.isMoving || directMoved);
     if (isActivelyMoving) {
       let step = 0;
-      if (input.mode === 'touch' && input.controlMode === 'direct') {
+      if (isDirectTouch) {
         const wScale = Math.max(0.5, this.renderer.getWorldScale());
         const worldDx = directDelta.dx / wScale;
         const worldDy = directDelta.dy / wScale;
@@ -1418,12 +1430,14 @@ export class StillpointGame {
         if (Math.hypot(t.x - p.x, t.y - p.y) <= 305) {
           this.particles.arc(p.x, p.y, t.x, t.y, '#6fa8ff', 2.8, 0.22);
           this.damageEnemy(t, t.isBoss ? voltDmg * 2 : voltDmg, '#6fa8ff', true);
+          if (this.phase !== 'playing') return;
         }
       }
     }
 
     // Nova vessel passive: drop a scaling pulling gravity rift whenever a Core triggers!
     if (this.vesselId === 'nova') {
+      const corrLv = p.passives.find((x) => x.id === 'corrosive_vat')?.level ?? 0;
       this.hazards.push({
         id: this.nextEntityId++,
         kind: 'rift',
@@ -1432,7 +1446,7 @@ export class StillpointGame {
         radius: 68 * p.areaMult,
         damagePerSec: 48 * levelScale * p.damageMult,
         age: 0,
-        maxAge: 2.5,
+        maxAge: 2.5 * (1 + corrLv * 0.2),
         color: aura.primary,
         collapsed: false,
         evolved: false,
@@ -1642,7 +1656,13 @@ export class StillpointGame {
           const isExec = !e.isBoss && hpRatio <= 0.35;
           const lowBoss = e.isBoss && hpRatio <= 0.4;
           if (isExec) execs++;
-          this.damageEnemy(e, isExec ? e.hp + 20 : lowBoss ? dmg * 2.2 : dmg, '#ff4858', true);
+          this.damageEnemy(
+            e,
+            isExec ? Math.ceil(e.hp / 0.35) + 50 : lowBoss ? dmg * 2.2 : dmg,
+            '#ff4858',
+            true
+          );
+          if (this.phase !== 'playing') return;
         }
       }
       if (hitCount > 0) {
@@ -1701,6 +1721,7 @@ export class StillpointGame {
         hitCount++;
         const finalCoreDmg = e.isBoss || e.isElite ? dmg * 2 : dmg;
         this.damageEnemy(e, finalCoreDmg, aura.primary, true);
+        if (this.phase !== 'playing') return;
         if (!e.isBoss && e.hp > 0) {
           e.x += (dx / dist) * 64;
           e.y += (dy / dist) * 64;
@@ -1723,11 +1744,13 @@ export class StillpointGame {
     if (this.vesselId === 'pyre' && p.stillpointTimeHeld >= 0.25 && p.pyreExitCooldown <= 0) {
       p.pyreExitCooldown = 1.5;
       this.triggerPyreThermalRing();
+      if (this.phase !== 'playing') return;
     }
 
     // Collapse Wake Pick-10 module: leaving Stillpoint drops a 2.5s scaling pulling rift behind you (5s CD)!
     if (p.modules.includes('exit_vortex') && p.exitVortexCooldown <= 0 && p.stillpointTimeHeld > 0.1) {
       p.exitVortexCooldown = 5.0;
+      const corrLv = p.passives.find((x) => x.id === 'corrosive_vat')?.level ?? 0;
       this.hazards.push({
         id: this.nextEntityId++,
         kind: 'rift',
@@ -1736,7 +1759,7 @@ export class StillpointGame {
         radius: 80 * p.areaMult,
         damagePerSec: 44 * levelScale * p.damageMult,
         age: 0,
-        maxAge: 2.5,
+        maxAge: 2.5 * (1 + corrLv * 0.2),
         color: '#a974e8',
         collapsed: false,
         evolved: false,
@@ -2045,12 +2068,14 @@ export class StillpointGame {
           ec.fireTimer = 0.44 * fastMult;
           this.particles.arc(tipX, tipY, tgt.x, tgt.y, '#5ce8b8', 2.8, 0.18);
           this.damageEnemy(tgt, dmg * 1.18, '#5ce8b8', true);
+          if (this.phase !== 'playing') return;
           const hop = this.enemies.find(
             (e) => e.hp > 0 && e.id !== tgt.id && Math.hypot(e.x - tgt.x, e.y - tgt.y) <= 170
           );
           if (hop) {
             this.particles.arc(tgt.x, tgt.y, hop.x, hop.y, '#6fa8ff', 2.1, 0.16);
             this.damageEnemy(hop, dmg * 0.85, '#6fa8ff', false);
+            if (this.phase !== 'playing') return;
           }
           sound.playShoot('zap');
         } else if (wid === 'mirror_beam' || wid === 'rail_turret') {
@@ -2073,6 +2098,7 @@ export class StillpointGame {
           for (const e of [...this.enemies]) {
             if (e.hp > 0 && pointToSegmentDist(e.x, e.y, tipX, tipY, ex, ey) <= e.radius + 9) {
               this.damageEnemy(e, dmg * 1.25, col, true);
+              if (this.phase !== 'playing') return;
             }
           }
           this.damageShrinesAlongLine(tipX, tipY, ex, ey, 9, dmg);
@@ -2665,17 +2691,18 @@ export class StillpointGame {
 
       es.welderBeamTimer = Math.max(0, es.welderBeamTimer - dtReal);
       es.welderSparkTimer = Math.max(0, es.welderSparkTimer - dtReal);
+      es.welderShieldDelay = Math.max(0, es.welderShieldDelay - dtReal);
       const weldSpeedMult = (p.inStillpoint ? 1.5 : 1) * (bloodPact ? 1.3 : 1);
-      es.welderNoHitTimer += dtReal * weldSpeedMult;
+      es.welderHullTimer += dtReal * weldSpeedMult;
 
       let activelyWelding = false;
-      if (!bloodPact && p.maxShield > 0 && p.shield < p.maxShield && es.welderNoHitTimer >= 1.5) {
-        p.shield = Math.min(p.maxShield, p.shield + specs.shieldPerSec * dtWorld);
+      if (!bloodPact && p.maxShield > 0 && p.shield < p.maxShield && es.welderShieldDelay <= 0) {
+        p.shield = Math.min(p.maxShield, p.shield + specs.shieldPerSec * dtReal);
         es.welderBeamTimer = Math.max(es.welderBeamTimer, 0.16);
         activelyWelding = true;
       }
-      if (p.hp < p.maxHp && es.welderNoHitTimer >= specs.weldInterval) {
-        es.welderNoHitTimer = 1.5;
+      if (p.hp < p.maxHp && es.welderHullTimer >= specs.weldInterval) {
+        es.welderHullTimer = 0;
         const healed = this.healPlayer(specs.hpHeal);
         if (healed > 0) {
           es.welderBeamTimer = 0.65;
@@ -2712,8 +2739,9 @@ export class StillpointGame {
       const d = this.decoys[i];
       d.age += dtWorld;
       if (d.age >= d.maxAge) {
-        this.detonateDecoy(d);
         this.decoys.splice(i, 1);
+        this.detonateDecoy(d);
+        if (this.phase !== 'playing') return;
       }
     }
 
@@ -2721,14 +2749,17 @@ export class StillpointGame {
       const m = this.meteors[i];
       m.timer -= dtWorld;
       if (m.timer <= 0) {
+        this.meteors.splice(i, 1);
         this.particles.explode(m.x, m.y, 1.3, '#ff6a26');
         this.particles.ripple(m.x, m.y, m.radius * 1.5, 10, '#ff6a26', 0.35);
         sound.playShoot('mortar');
         const dp = Math.hypot(this.player.x - m.x, this.player.y - m.y);
         if (dp <= m.radius) {
           this.damagePlayer(16, 'meteor');
+          if (this.phase !== 'playing') return;
         } else if (dp <= m.radius + this.player.grazeRadius) {
           this.registerGraze(m.x, m.y);
+          if (this.phase !== 'playing') return;
           this.pickups.push({
             id: this.nextEntityId++,
             kind: 'shard',
@@ -2745,10 +2776,9 @@ export class StillpointGame {
         for (const e of [...this.enemies]) {
           if (e.hp > 0 && Math.hypot(e.x - m.x, e.y - m.y) <= m.radius + e.radius) {
             this.damageEnemy(e, 45, '#ff6a26');
+            if (this.phase !== 'playing') return;
           }
         }
-        this.meteors.splice(i, 1);
-        if (this.phase !== 'playing') return;
       }
     }
     void dtReal;
@@ -2886,12 +2916,7 @@ export class StillpointGame {
   private updateHazards(dtWorld: number, dtReal: number): void {
     for (let i = this.hazards.length - 1; i >= 0; i--) {
       const h = this.hazards[i];
-      h.age +=
-        h.kind === 'nova_wave' || h.kind === 'frost_burst'
-          ? dtReal
-          : h.kind === 'singularity'
-            ? dtReal * 0.45
-            : dtWorld;
+      h.age += h.kind === 'nova_wave' || h.kind === 'frost_burst' ? dtReal : dtWorld;
       if (h.age >= h.maxAge) {
         this.hazards.splice(i, 1);
         continue;
@@ -2900,11 +2925,8 @@ export class StillpointGame {
 
       const corrLv = this.player.passives.find((p) => p.id === 'corrosive_vat')?.level ?? 0;
       const hazDmgMult = 1 + corrLv * 0.2;
-      const effCritChance =
-        this.coreId === 'overclock' && this.player.inStillpoint && this.player.coreActiveThisHold
-          ? 1
-          : Math.min(1, this.player.critChance);
-      const smoothCritMult = 1 + effCritChance * (this.player.critMult - 1);
+      const overclockCrit =
+        this.coreId === 'overclock' && this.player.inStillpoint && this.player.coreActiveThisHold;
       for (const e of [...this.enemies]) {
         if (e.hp <= 0) continue;
         const dx = h.x - e.x;
@@ -2914,6 +2936,12 @@ export class StillpointGame {
           if (h.kind === 'acid_pool') {
             e.corrodeTimer = Math.max(e.corrodeTimer ?? 0, 3.5);
           }
+          const paintedCrit =
+            e.paintedTimer && e.paintedTimer > 0 && e.paintedLevel
+              ? getTargetPainterSpecs(e.paintedLevel).critBonus
+              : 0;
+          const effCritChance = overclockCrit ? 1 : Math.min(1, this.player.critChance + paintedCrit);
+          const smoothCritMult = 1 + effCritChance * (this.player.critMult - 1);
           const hazSource: WeaponId | 'core' =
             h.sourceKey ??
             (h.kind === 'crater' || h.kind === 'singularity'
@@ -2965,6 +2993,8 @@ export class StillpointGame {
     const hurtR = p.inStillpoint ? 4.5 : 8.2;
 
     for (let i = this.lasers.length - 1; i >= 0; i--) {
+      if (i >= this.lasers.length) i = this.lasers.length - 1;
+      if (i < 0) break;
       const l = this.lasers[i];
       l.life -= l.isEnemy ? dtWorld : dtReal;
       if (l.life <= 0) {
@@ -2988,6 +3018,7 @@ export class StillpointGame {
           if (this.phase !== 'playing') return;
         } else if (dist <= p.grazeRadius + l.width * 0.5 && Math.random() < 0.22) {
           this.registerGraze(p.x, p.y);
+          if (this.phase !== 'playing') return;
         }
       }
     }
@@ -3060,16 +3091,10 @@ export class StillpointGame {
           }
           if (b.age >= b.maxAge) {
             const r = b.blastRadius ?? 68;
+            const mortarSrc = b.sourceKey ?? 'void_mortars';
+            this.playerBullets.splice(i, 1);
             this.particles.explode(b.x, b.y, 1.25, '#c678ff');
             this.particles.ring(b.x, b.y, '#d387ff', 18, 0.28);
-            const mortarSrc = b.sourceKey ?? 'void_mortars';
-            for (const e of enemySnap) {
-              if (e.hp > 0 && Math.hypot(e.x - b.x, e.y - b.y) <= r + e.radius) {
-                this.damageEnemy(e, b.damage, '#d387ff', false, mortarSrc);
-                if (this.phase !== 'playing') return;
-              }
-            }
-            this.damageShrinesInRadius(b.x, b.y, r, b.damage);
             const corrLv = this.player.passives.find((p) => p.id === 'corrosive_vat')?.level ?? 0;
             this.hazards.push({
               id: this.nextEntityId++,
@@ -3086,7 +3111,13 @@ export class StillpointGame {
               pullStrength: b.evolved ? 220 : this.player.inStillpoint ? 240 : 0,
               sourceKey: mortarSrc
             });
-            this.playerBullets.splice(i, 1);
+            this.damageShrinesInRadius(b.x, b.y, r, b.damage);
+            for (const e of enemySnap) {
+              if (e.hp > 0 && Math.hypot(e.x - b.x, e.y - b.y) <= r + e.radius) {
+                this.damageEnemy(e, b.damage, '#d387ff', false, mortarSrc);
+                if (this.phase !== 'playing') return;
+              }
+            }
           }
           continue;
         }
@@ -3237,10 +3268,14 @@ export class StillpointGame {
             e.y += (b.vy / bSpd) * 18;
           }
 
-          // Auto-crit in Overclock Core Stillpoint when Core activated
+          // Auto-crit in Overclock Core Stillpoint when Core activated (+ Target Painter painted crit bonus)
+          const paintedCrit =
+            e.paintedTimer && e.paintedTimer > 0 && e.paintedLevel
+              ? getTargetPainterSpecs(e.paintedLevel).critBonus
+              : 0;
           const isCrit =
             (this.coreId === 'overclock' && this.player.inStillpoint && this.player.coreActiveThisHold) ||
-            Math.random() < this.player.critChance;
+            Math.random() < this.player.critChance + paintedCrit;
           if (isCrit) {
             finalDmg *= this.player.critMult;
             // Volatile Marks Pick-10 module: crits prime enemies for 3s to explode on death
@@ -3250,10 +3285,19 @@ export class StillpointGame {
           }
 
           if (phantomEvolved && b.kind === 'dagger_homing' && !e.isBoss && e.hp / e.maxHp <= 0.2) {
-            finalDmg = e.hp + 10;
+            finalDmg = Math.ceil(e.hp / 0.35) + 50;
           }
 
           const srcKey = b.sourceKey ?? this.bulletSourceKey(b.kind);
+          const consumeSpentOnEarlyExit = () => {
+            if (b.kind !== 'scythe' && !(b.kind === 'ricochet' && (b.bounces ?? 0) > 0)) {
+              b.pierce--;
+              if (b.pierce <= 0) {
+                const idx = this.playerBullets.indexOf(b);
+                if (idx >= 0) this.playerBullets.splice(idx, 1);
+              }
+            }
+          };
 
           // Missile & Seeker Mine AoE splash!
           if ((b.kind === 'missile' || b.kind === 'seeker_mine') && b.blastRadius) {
@@ -3273,7 +3317,10 @@ export class StillpointGame {
                   srcKey,
                   true
                 );
-                if (this.phase !== 'playing') return;
+                if (this.phase !== 'playing') {
+                  consumeSpentOnEarlyExit();
+                  return;
+                }
               }
             }
             if (b.kind === 'seeker_mine' && b.evolved && this.playerBullets.length < 180) {
@@ -3310,11 +3357,16 @@ export class StillpointGame {
             srcKey,
             true
           );
-          if (this.phase !== 'playing') return;
+          if (this.phase !== 'playing') {
+            consumeSpentOnEarlyExit();
+            return;
+          }
           this.particles.burst(b.x, b.y, b.color, 3, 40, 120, 2, 0.2);
 
           if (b.kind === 'ricochet' && (b.bounces ?? 0) > 0) {
             b.bounces!--;
+            b.hitSet.clear();
+            b.hitSet.add(e.id);
             const next = findNearestEnemy(b.x, b.y, this.enemies, 320, false, e.id);
             const spd = Math.hypot(b.vx, b.vy) || 540;
             const ang = next ? Math.atan2(next.y - b.y, next.x - b.x) : Math.random() * Math.PI * 2;
@@ -4435,6 +4487,10 @@ export class StillpointGame {
         this.save.sectorsCleared.push(this.sectorId);
       }
       const finalStats = this.finalizeMetaProgress(true);
+      this.player.inStillpoint = false;
+      this.player.stillpointBlend = 0;
+      this.player.coreActiveThisHold = false;
+      this.player.missileLocks.length = 0;
       this.phase = 'victory';
       this.input.setEnabled(false);
       sound.setStillpointBlend(0);
@@ -4476,7 +4532,7 @@ export class StillpointGame {
     p.hitFlash = 1;
     p.grazeCombo = 0;
     p.kineticShieldDelay = 4.0;
-    p.equipState.welderNoHitTimer = 0;
+    p.equipState.welderShieldDelay = 1.5;
 
     // Kinetic Barrier overshield absorbs hits first!
     if (p.kineticOvershield > 0) {
@@ -4513,6 +4569,9 @@ export class StillpointGame {
       sound.playCoreBurst(5, true);
     }
 
+    if (dmg > 0) {
+      p.equipState.welderHullTimer = 0;
+    }
     p.hp = Math.max(0, p.hp - dmg);
 
     // Check Aegis Protocol (Last Stand) and lethal death BEFORE retaliation triggers
@@ -4781,6 +4840,7 @@ export class StillpointGame {
       damageShrinesInRadius: this.damageShrinesInRadius,
       damageShrinesAlongLine: this.damageShrinesAlongLine,
       spawnXp: this.spawnXp,
+      isPlaying: () => this.phase === 'playing',
       time: this.realTime,
       justEnteredStillpoint: justEntered,
       justExitedStillpoint: justExited
@@ -4803,7 +4863,10 @@ export class StillpointGame {
       maxHp: Math.ceil(this.player.maxHp),
       shield: Math.ceil(this.player.shield + this.player.kineticOvershield),
       maxShield: Math.ceil(
-        this.player.maxShield + (this.player.modules.includes('kinetic_shield') ? 18 : 0)
+        this.player.maxShield +
+          (this.player.modules.includes('kinetic_shield') && !this.player.modules.includes('blood_pact')
+            ? 18
+            : 0)
       ),
       charge: this.player.kineticCharge,
       maxCharge: this.player.maxKineticCharge,
@@ -4840,7 +4903,8 @@ export class StillpointGame {
   private renderFrame(): void {
     const cw = Math.round(this.canvas.clientWidth || window.innerWidth);
     const ch = Math.round(this.canvas.clientHeight || window.innerHeight);
-    if (cw > 0 && ch > 0 && (cw !== this.lastCssW || ch !== this.lastCssH)) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    if (cw > 0 && ch > 0 && (cw !== this.lastCssW || ch !== this.lastCssH || dpr !== this.lastDpr)) {
       this.handleResize();
     }
     const shakeX = (Math.random() - 0.5) * 2 * this.shakeMag;

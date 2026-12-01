@@ -113,7 +113,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     catalystPassive: 'aether_lens',
     accent: '#7bf7ff',
     shortDesc: 'Orbiting drones that fire split beams in slow-mo',
-    stillpointShort: 'Tri-split refraction beams',
+    stillpointShort: 'Twin-split refraction beams',
     evolvedShort: 'Six drones with periodic shield recharge',
     maxLevel: 5,
     unlockCost: 210

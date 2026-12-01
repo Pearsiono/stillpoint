@@ -13,7 +13,7 @@ declare global {
     webkit?: {
       messageHandlers?: {
         haptics?: { postMessage: (msg: string) => void };
-        storage?: { postMessage: (msg: { action: string; key: string; value?: string }) => void };
+        storage?: { postMessage: (msg: { action: string; key: string; value?: string; syncCloud?: boolean }) => void };
         gameCenter?: { postMessage: (msg: Record<string, unknown>) => void };
         ads?: { postMessage: (msg: Record<string, unknown>) => void };
       };
@@ -68,11 +68,15 @@ class NativeBridge {
         for (const fn of this.cloudSaveListeners) fn(json);
       };
       window.__stillpointOnGameCenterReady = (ready: boolean) => {
-        this.gcReady = Boolean(ready);
+        const next = Boolean(ready);
+        if (next === this.gcReady) return;
+        this.gcReady = next;
         for (const fn of this.gcListeners) fn(this.gcReady);
       };
       window.__stillpointOnAdReady = (ready: boolean) => {
-        this.adReady = Boolean(ready);
+        const next = Boolean(ready);
+        if (next === this.adReady) return;
+        this.adReady = next;
         for (const fn of this.adListeners) fn(this.adReady);
       };
       window.__stillpointOnAdResult = (res: RewardedAdResult) => {
@@ -81,7 +85,9 @@ class NativeBridge {
         resolve?.(res);
       };
       window.__stillpointOnPrivacyOptionsChange = (required: boolean) => {
-        this.privacyOptionsRequired = Boolean(required);
+        const next = Boolean(required);
+        if (next === this.privacyOptionsRequired) return;
+        this.privacyOptionsRequired = next;
         for (const fn of this.privacyListeners) fn(this.privacyOptionsRequired);
       };
     }
@@ -147,12 +153,13 @@ class NativeBridge {
     }
   }
 
-  syncSaveToNative(key: string, value: string): void {
+  syncSaveToNative(key: string, value: string, syncCloud = true): void {
     try {
       window.webkit?.messageHandlers?.storage?.postMessage({
         action: 'set',
         key,
-        value
+        value,
+        syncCloud
       });
     } catch {
       // Ignore when running outside native iOS wrapper
@@ -279,7 +286,7 @@ class NativeBridge {
           this.pendingAdResolve = null;
           resolve({ ok: false, rewarded: false, reason: 'Ad timed out' });
         }
-      }, 65000);
+      }, 240000);
       try {
         window.webkit?.messageHandlers?.ads?.postMessage({ action: 'showRewarded' });
       } catch {

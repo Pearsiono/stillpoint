@@ -120,7 +120,7 @@ export function drawEffectTrailWake(
       const a = points[i - 1];
       const b = points[i];
       if (p.sputter > 0.3 && hashStep(stepBucket + i * 7) < p.sputter * 0.3) continue;
-      ctx.globalAlpha = b.alpha * 0.85 * p.intensity;
+      ctx.globalAlpha = Math.min(1, b.alpha * 0.85 * p.intensity);
       ctx.strokeStyle = p.primary;
       ctx.lineWidth = 2.6 * b.alpha + 0.8;
       drawJaggedBolt(ctx, a.x, a.y, b.x, b.y, 3, 6.5, stepBucket + i * 31 + item.seed);
@@ -278,7 +278,7 @@ export function drawEffectThrusterPlume(
     throatG.addColorStop(0.32, `${p.primary}66`);
     throatG.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = throatG;
-    ctx.globalAlpha = 0.85 * p.intensity;
+    ctx.globalAlpha = Math.min(1, 0.85 * p.intensity);
     ctx.beginPath();
     ctx.arc(0, len * 0.22, throatR + len * 0.35, 0, Math.PI * 2);
     ctx.fill();

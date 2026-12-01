@@ -6,6 +6,7 @@ const JOYSTICK_DEADZONE = 5;
 export class InputController {
   private canvas: HTMLCanvasElement;
   private activePointerId: number | null = null;
+  private trackedPointers = new Map<number, { x: number; y: number }>();
   private pointerDown = false;
   private originX = 0;
   private originY = 0;
@@ -56,6 +57,7 @@ export class InputController {
       }
       this.pointerDown = false;
       this.activePointerId = null;
+      this.trackedPointers.clear();
       this.pendingDirectDx = 0;
       this.pendingDirectDy = 0;
       this.awaitingTouchAfterResume = true;
@@ -65,6 +67,7 @@ export class InputController {
   resetForNewRun(): void {
     this.pointerDown = false;
     this.activePointerId = null;
+    this.trackedPointers.clear();
     this.pendingDirectDx = 0;
     this.pendingDirectDy = 0;
     this.lastDirectMoveAt = 0;
@@ -79,6 +82,10 @@ export class InputController {
     window.addEventListener('pointermove', this.onPointerMove, { passive: false });
     window.addEventListener('pointerup', this.onPointerUp, { passive: false });
     window.addEventListener('pointercancel', this.onPointerUp, { passive: false });
+    this.canvas.addEventListener('lostpointercapture', this.onPointerUp, { passive: false });
+    this.canvas.addEventListener('contextmenu', (e) => {
+      if (this.enabled) e.preventDefault();
+    });
 
     // Prevent iOS gesture scroll/pinch inside canvas
     this.canvas.addEventListener(
@@ -100,11 +107,23 @@ export class InputController {
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', () => {
+      if (this.activePointerId !== null) {
+        try {
+          this.canvas.releasePointerCapture?.(this.activePointerId);
+        } catch {
+          // Ignore if capture already released
+        }
+      }
       this.pointerDown = false;
       this.activePointerId = null;
+      this.trackedPointers.clear();
       this.pendingDirectDx = 0;
       this.pendingDirectDy = 0;
       this.keys.clear();
+      // Do not involuntarily trigger Stillpoint -> Reactor Stall when window/OS overlay steals focus
+      if (this.enabled) {
+        this.awaitingTouchAfterResume = true;
+      }
     });
   }
 
@@ -112,9 +131,11 @@ export class InputController {
     this.onFirstGestureCallback?.();
     if (!this.enabled) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    if (this.activePointerId !== null) return;
 
     e.preventDefault();
+    this.trackedPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this.activePointerId !== null) return;
+
     try {
       this.canvas.setPointerCapture?.(e.pointerId);
     } catch {
@@ -136,7 +157,16 @@ export class InputController {
   };
 
   private onPointerMove = (e: PointerEvent): void => {
-    if (!this.enabled || !this.pointerDown || e.pointerId !== this.activePointerId) return;
+    if (!this.enabled) return;
+    if (this.trackedPointers.has(e.pointerId)) {
+      this.trackedPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+    if (!this.pointerDown || e.pointerId !== this.activePointerId) return;
+    if (e.pointerType === 'mouse' && (e.buttons & 1) === 0) {
+      this.onPointerUp(e);
+      return;
+    }
+
     e.preventDefault();
     const stepDx = e.clientX - this.lastDirectX;
     const stepDy = e.clientY - this.lastDirectY;
@@ -148,7 +178,8 @@ export class InputController {
     if (this.controlMode === 'direct') {
       this.pendingDirectDx += stepDx;
       this.pendingDirectDy += stepDy;
-      if (Math.hypot(stepDx, stepDy) > 0.65) {
+      // Check accumulated delta (not single raw event step) so 120Hz ProMotion micro-dodging registers smoothly
+      if (Math.hypot(this.pendingDirectDx, this.pendingDirectDy) > 0.35) {
         this.lastDirectMoveAt = performance.now();
       }
       return;
@@ -166,12 +197,36 @@ export class InputController {
   };
 
   private onPointerUp = (e: PointerEvent): void => {
+    this.trackedPointers.delete(e.pointerId);
     if (e.pointerId !== this.activePointerId) return;
     try {
       this.canvas.releasePointerCapture?.(e.pointerId);
     } catch {
       // Ignore if capture already released
     }
+
+    // Multi-touch thumb handoff: if another finger is still down, promote it seamlessly without triggering Stillpoint
+    const nextEntry = this.trackedPointers.entries().next();
+    if (!nextEntry.done && this.enabled) {
+      const [nextId, pos] = nextEntry.value;
+      this.activePointerId = nextId;
+      this.pointerDown = true;
+      this.originX = pos.x;
+      this.originY = pos.y;
+      this.currentX = pos.x;
+      this.currentY = pos.y;
+      this.lastDirectX = pos.x;
+      this.lastDirectY = pos.y;
+      this.pendingDirectDx = 0;
+      this.pendingDirectDy = 0;
+      try {
+        this.canvas.setPointerCapture?.(nextId);
+      } catch {
+        // Ignore if pointer cannot be captured
+      }
+      return;
+    }
+
     this.pointerDown = false;
     this.activePointerId = null;
   };
@@ -262,7 +317,7 @@ export class InputController {
       if (this.controlMode === 'direct') {
         const recent = performance.now() - this.lastDirectMoveAt < 110;
         const pLen = Math.hypot(this.pendingDirectDx, this.pendingDirectDy);
-        if (pLen > 0.5) {
+        if (pLen > 0.08) {
           mx = this.pendingDirectDx / pLen;
           my = this.pendingDirectDy / pLen;
           isMoving = true;

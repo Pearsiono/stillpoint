@@ -187,6 +187,7 @@ export class OverlayController {
   private fxForgeSelection: string[] = [];
   private activeReelRaf = 0;
   private activeReelTimer = 0;
+  private reelGen = 0;
   private fxAnimRaf = 0;
   private reelItems: CrateDrop[] | null = null;
   private reelWinner: CrateDrop | null = null;
@@ -214,9 +215,26 @@ export class OverlayController {
     });
   }
 
-  refreshExternalState(): void {
+  private resetTransientMenuState(): void {
+    this.inspectUid = null;
+    this.inspectEffectUid = null;
+    this.previewShipId = null;
+    this.forgeMode = false;
+    this.forgeSelection = [];
+    this.fxForgeMode = false;
+    this.fxForgeSelection = [];
+    this.browsingSectorIdx = Math.max(0, SECTOR_ORDER.indexOf(this.save.selectedSector));
+  }
+
+  handleExternalSaveReplaced(): void {
+    this.resetTransientMenuState();
     if (this.currentPhase === 'menu' && !this.reelItems) {
-      this.browsingSectorIdx = Math.max(0, SECTOR_ORDER.indexOf(this.save.selectedSector));
+      this.renderHub(true);
+    }
+  }
+
+  refreshExternalState(): void {
+    if (this.currentPhase === 'menu' && !this.reelItems && this.saveModalMode === 'none') {
       this.renderHub(true);
     }
   }
@@ -330,6 +348,16 @@ export class OverlayController {
     const prevScroll = preserveScroll
       ? this.container.querySelector('.hub-content')?.scrollTop ?? 0
       : 0;
+    const prevModalScroll = preserveScroll
+      ? this.container.querySelector('.modal-box')?.scrollTop ?? 0
+      : 0;
+    // Clear stale inspection UIDs (e.g., if removed by iCloud sync) so they never block other modals
+    if (this.inspectEffectUid && !this.save.effectItems.some((e) => e.uid === this.inspectEffectUid)) {
+      this.inspectEffectUid = null;
+    }
+    if (this.inspectUid && !this.save.coatings.some((c) => c.uid === this.inspectUid)) {
+      this.inspectUid = null;
+    }
     const activeMods = getActiveLoadout(this.save);
     const budget = getLoadoutBudget(activeMods);
     const hasSpareLoadoutFit = this.save.unlockedModules.some(
@@ -442,9 +470,15 @@ export class OverlayController {
     if (this.reelItems) {
       this.startCrateReelAnimation();
     }
-    if (preserveScroll && prevScroll > 0) {
-      const content = this.container.querySelector('.hub-content');
-      if (content) content.scrollTop = prevScroll;
+    if (preserveScroll) {
+      if (prevScroll > 0) {
+        const content = this.container.querySelector('.hub-content');
+        if (content) content.scrollTop = prevScroll;
+      }
+      if (prevModalScroll > 0) {
+        const modal = this.container.querySelector('.modal-box');
+        if (modal) modal.scrollTop = prevModalScroll;
+      }
     }
   }
 
@@ -455,7 +489,8 @@ export class OverlayController {
     const secCleared = this.save.sectorsCleared.includes(secId);
     const canUnlockSec = !secUnlocked && this.save.shards >= sector.unlockCost;
     const heatCount = this.save.activeHeat.length;
-    const totalMult = sector.shardMult * (1 + heatCount * 0.25);
+    const heatBonus = this.save.activeHeat.reduce((s, h) => s + (HEAT_MODS[h]?.shardBonus ?? 0), 0);
+    const totalMult = sector.shardMult * (1 + heatBonus);
 
     const vessel = VESSELS[this.save.selectedVessel];
     const weapon = WEAPONS[this.save.selectedWeapon];
@@ -564,7 +599,7 @@ export class OverlayController {
     const coating = getEquippedCoating(this.save);
     const mods = getActiveLoadout(this.save);
 
-    const maxHp = Math.max(32, Math.round(vessel.stats.maxHp * (mods.includes('risk_glass') ? 0.7 : 1)));
+    const maxHp = Math.max(36, Math.round(vessel.stats.maxHp * (mods.includes('risk_glass') ? 0.75 : 1)));
     const moveSpd = Math.round(vessel.stats.moveSpeed);
     const maxFocus = vessel.stats.maxCharge;
 
@@ -1013,7 +1048,7 @@ export class OverlayController {
     const aMeta = getEffectMeta('aura', eqAura.effectId);
 
     const filtered = this.save.effectItems
-      .filter((e) => this.fxFilter === 'all' || e.slot === this.fxFilter)
+      .filter((e) => this.fxForgeMode || this.fxFilter === 'all' || e.slot === this.fxFilter)
       .sort((a, b) => {
         const ra = RARITY_META[getEffectMeta(a.slot, a.effectId).rarity].order;
         const rb = RARITY_META[getEffectMeta(b.slot, b.effectId).rarity].order;
@@ -1394,17 +1429,20 @@ export class OverlayController {
   }
 
   private buildHeatModal(): string {
-    const bonusPct = this.save.activeHeat.length * 25;
+    const bonusPct = Math.round(
+      this.save.activeHeat.reduce((s, h) => s + (HEAT_MODS[h]?.shardBonus ?? 0), 0) * 100
+    );
     const rows = HEAT_ORDER.map((hid) => {
       const h = HEAT_MODS[hid];
       const on = this.save.activeHeat.includes(hid);
+      const rowPct = Math.round(h.shardBonus * 100);
       return `
         <button class="ledger-row ${on ? 'active-mark' : ''}" data-heat="${hid}" style="${on ? `border-left-color:${h.accent}` : ''}">
           <div class="ledger-body">
             <div class="ledger-title" style="color:${on ? h.accent : 'var(--ink)'}">${h.name}</div>
             <div class="ledger-sub">${h.shortDesc}</div>
           </div>
-          <span class="buy-pill ${on ? 'ready' : ''}">+25%</span>
+          <span class="buy-pill ${on ? 'ready' : ''}">+${rowPct}%</span>
         </button>
       `;
     }).join('');
@@ -1667,6 +1705,16 @@ export class OverlayController {
     const items = this.reelItems;
     if (!track || !winner || !items) return;
 
+    if (this.activeReelRaf) {
+      cancelAnimationFrame(this.activeReelRaf);
+      this.activeReelRaf = 0;
+    }
+    if (this.activeReelTimer) {
+      window.clearTimeout(this.activeReelTimer);
+      this.activeReelTimer = 0;
+    }
+    const gen = ++this.reelGen;
+
     this.container.querySelectorAll<HTMLCanvasElement>('[data-reel-idx]').forEach((cv) => {
       const idx = Number(cv.dataset.reelIdx);
       const drop = items[idx];
@@ -1690,7 +1738,7 @@ export class OverlayController {
     let finished = false;
 
     const finishRoll = () => {
-      if (finished) return;
+      if (finished || gen !== this.reelGen) return;
       finished = true;
       if (this.activeReelRaf) {
         cancelAnimationFrame(this.activeReelRaf);
@@ -1721,7 +1769,7 @@ export class OverlayController {
     });
 
     const step = (now: number) => {
-      if (finished) return;
+      if (finished || gen !== this.reelGen) return;
       const t = Math.min(1, (now - startTs) / duration);
       const ease = 1 - Math.pow(1 - t, 4.2);
       const curX = targetOffset * ease;
@@ -1790,7 +1838,18 @@ export class OverlayController {
     if (!liveCv && !inspectCv) return;
 
     const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    const renderAt = (sec: number) => {
+    const computeStillBlend = (mode: FxDemoMode, sec: number): number => {
+      if (mode === 'stillpoint') return 1;
+      if (mode === 'flight') return 0;
+      const cyc = sec % 5.2;
+      if (cyc < 2.2) return 0;
+      if (cyc < 2.6) return (cyc - 2.2) / 0.4;
+      if (cyc < 4.8) return 1;
+      return 1 - (cyc - 4.8) / 0.4;
+    };
+
+    let scrollOffset = 0;
+    const renderAt = (sec: number, dt: number) => {
       if (inspectCv) {
         const uid = inspectCv.dataset.inspectFx;
         const item = this.save.effectItems.find((e) => e.uid === uid);
@@ -1798,32 +1857,40 @@ export class OverlayController {
           const trail = item.slot === 'trail' ? item : getEquippedTrailItem(this.save);
           const aura = item.slot === 'aura' ? item : getEquippedAuraItem(this.save);
           const mode: FxDemoMode = item.slot === 'trail' ? 'flight' : 'stillpoint';
-          this.drawAnimatedFxStage(inspectCv, trail, aura, mode, sec);
+          const stillBlend = computeStillBlend(mode, sec);
+          scrollOffset = (scrollOffset + 128 * (1 - stillBlend * 0.86) * dt) % 260;
+          this.drawAnimatedFxStage(inspectCv, trail, aura, mode, sec, scrollOffset);
         }
       } else if (liveCv) {
+        const stillBlend = computeStillBlend(this.fxDemoMode, sec);
+        scrollOffset = (scrollOffset + 128 * (1 - stillBlend * 0.86) * dt) % 260;
         this.drawAnimatedFxStage(
           liveCv,
           getEquippedTrailItem(this.save),
           getEquippedAuraItem(this.save),
           this.fxDemoMode,
-          sec
+          sec,
+          scrollOffset
         );
       }
     };
 
     if (reducedMotion) {
-      renderAt(1.6);
+      renderAt(1.6, 0);
       return;
     }
 
     const start = performance.now();
+    let lastTs = start;
     const tick = (now: number) => {
       if (this.currentPhase !== 'menu') {
         this.fxAnimRaf = 0;
         return;
       }
+      const dt = Math.min(0.1, Math.max(0, (now - lastTs) / 1000));
+      lastTs = now;
       const sec = (now - start) / 1000;
-      renderAt(sec);
+      renderAt(sec, dt);
       this.fxAnimRaf = requestAnimationFrame(tick);
     };
     this.fxAnimRaf = requestAnimationFrame(tick);
@@ -1834,7 +1901,8 @@ export class OverlayController {
     trailItem: EffectItem,
     auraItem: EffectItem,
     mode: FxDemoMode,
-    time: number
+    time: number,
+    scrollOffset: number
   ): void {
     const ctx = cv.getContext('2d');
     if (!ctx) return;
@@ -1868,8 +1936,7 @@ export class OverlayController {
     // Scroll the actual painted wasteland biome floor underneath the preview ship!
     const tile = sprites.getPaintedBiomeTile(this.save.selectedSector) ?? sprites.getBiomeTile(this.save.selectedSector);
     const tileSz = 260;
-    const scrollSpd = 128 * (1 - stillBlend * 0.86);
-    const tileOff = (time * scrollSpd) % tileSz;
+    const tileOff = scrollOffset % tileSz;
     ctx.save();
     for (let x = -tileSz * 0.25; x < W; x += tileSz) {
       for (let y = tileOff - tileSz; y < H; y += tileSz) {
@@ -2053,7 +2120,7 @@ export class OverlayController {
           bridge.haptic('warning');
           this.showToast(res.reason);
         }
-        if (this.currentPhase === 'menu') this.renderHub(true);
+        if (this.currentPhase === 'menu' && !this.reelItems) this.renderHub(true);
       });
     });
 
@@ -2220,6 +2287,7 @@ export class OverlayController {
       this.saveModalMode = 'none';
       this.settingsOpen = false;
       this.actions.onReplaceSave(restored);
+      this.resetTransientMenuState();
       bridge.haptic('success');
       this.showToast('Save restored');
       this.renderHub();
@@ -2244,6 +2312,7 @@ export class OverlayController {
       fresh.tutorialSeen = true;
       persistMetaSave(fresh);
       this.actions.onReplaceSave(fresh);
+      this.resetTransientMenuState();
       bridge.haptic('heavy');
       this.showToast('Save wiped');
       this.renderHub();
@@ -2994,14 +3063,14 @@ export class OverlayController {
             <div class="summary-cell">${svgIcon('skull', 15, 'var(--muted)')}<span class="summary-num">${st.kills}</span></div>
             <div class="summary-cell">
               ${svgIcon('graze_conduit', 15, 'var(--accent)')}
-              <div class="summary-cell-col">
-                ${st.isNewBestGraze ? '<span class="new-best-tag">Best streak</span>' : ''}
-                <span class="summary-num" style="color:var(--accent)">${st.grazes}</span>
-              </div>
+              <span class="summary-num" style="color:var(--accent)">${st.grazes}</span>
             </div>
             <div class="summary-cell">
               <span class="mono" style="font-size:10px;font-weight:800;color:var(--gold)">MAX</span>
-              <span class="summary-num" style="color:var(--gold)">×${st.bestGrazeCombo}</span>
+              <div class="summary-cell-col">
+                ${st.isNewBestGraze ? '<span class="new-best-tag">Best streak</span>' : ''}
+                <span class="summary-num" style="color:var(--gold)">×${st.bestGrazeCombo}</span>
+              </div>
             </div>
             <div class="summary-cell">
               <span class="mono" style="font-size:10px;font-weight:800;color:var(--muted)">BOSS</span>

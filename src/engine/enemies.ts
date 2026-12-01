@@ -548,8 +548,9 @@ export function updateEnemies(ctx: EnemyWorldContext, dtWorld: number): void {
           e.vy = (dy / dist) * e.speed * 0.65;
         } else if (cycle < 1.7) {
           e.angle = toPlayer;
-          e.vx *= 0.85;
-          e.vy *= 0.85;
+          const damp = Math.pow(0.85, dtWorld * 60);
+          e.vx *= damp;
+          e.vy *= damp;
         } else {
           e.vx = Math.cos(e.angle) * e.speed * 2.35;
           e.vy = Math.sin(e.angle) * e.speed * 2.35;
@@ -557,7 +558,7 @@ export function updateEnemies(ctx: EnemyWorldContext, dtWorld: number): void {
         break;
       }
       case 'turret': {
-        e.angle += dtWorld * 1.4;
+        e.angle = toPlayer;
         const factor = dist > 175 ? 1 : dist < 110 ? -0.5 : 0.15;
         e.vx = (dx / dist) * e.speed * factor;
         e.vy = (dy / dist) * e.speed * factor;
@@ -593,8 +594,8 @@ export function updateEnemies(ctx: EnemyWorldContext, dtWorld: number): void {
         break;
       }
       case 'reflector': {
-        // Orbits player at mid-range firing pairs of heavy plasma orbs!
-        e.angle = toPlayer + Math.PI / 2;
+        // Orbits player at mid-range facing target while firing pairs of heavy plasma orbs!
+        e.angle = toPlayer;
         const orbit = dist > 190 ? 0.8 : -0.35;
         const tx = -dy / dist;
         const ty = dx / dist;
@@ -670,7 +671,7 @@ export function updateEnemies(ctx: EnemyWorldContext, dtWorld: number): void {
         break;
       }
       case 'bulwark': {
-        e.angle += dtWorld * 0.7;
+        e.angle = toPlayer;
         e.vx = (dx / dist) * e.speed;
         e.vy = (dy / dist) * e.speed;
         if (e.fireTimer <= 0 && dist < 380) {
@@ -705,18 +706,21 @@ export function updateEnemies(ctx: EnemyWorldContext, dtWorld: number): void {
         break;
       }
       case 'leech': {
-        // Orbits mid-range & siphons player's Kinetic Charge with visible crimson-violet beam!
+        // Orbits mid-range & siphons Kinetic Charge (diverted cleanly when locked onto a Holo-Decoy!)
         e.angle = toPlayer;
         const factor = dist > 180 ? 0.95 : dist < 120 ? -0.45 : 0.1;
         const tx = -dy / dist;
         const ty = dx / dist;
         e.vx = ((dx / dist) * factor + tx * 0.5) * e.speed;
         e.vy = ((dy / dist) * factor + ty * 0.5) * e.speed;
+        const targetingDecoy = aimX !== player.x || aimY !== player.y;
         if (dist < 230 && !player.inStillpoint) {
-          player.kineticCharge = Math.max(0, player.kineticCharge - 11 * dtWorld);
+          if (!targetingDecoy) {
+            player.kineticCharge = Math.max(0, player.kineticCharge - 11 * dtWorld);
+          }
           if (e.fireTimer <= 0) {
             e.fireTimer = 0.22;
-            ctx.particles.arc(e.x, e.y, player.x, player.y, '#d946ef', 1.8, 0.2);
+            ctx.particles.arc(e.x, e.y, aimX, aimY, '#d946ef', 1.8, 0.2);
           }
         }
         break;

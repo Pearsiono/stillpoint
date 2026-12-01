@@ -41,9 +41,28 @@ function bootstrap(): void {
     onContinueEndless: () => game.continueEndless()
   });
 
+  let pendingCloudJson: string | null = null;
+  const applyCloudSaveJson = (cloudJson: string): void => {
+    const incoming = parseMetaSaveJson(cloudJson);
+    if (!incoming) return;
+    const best = pickBetterSave(save, incoming);
+    if (best === incoming) {
+      game.replaceSave(best);
+      // Persist locally without bumping savedAt or echoing back to iCloud (prevents 2-device sync loops)
+      persistMetaSave(save, { syncCloud: false, touchTimestamp: false });
+      overlays.handleExternalSaveReplaced();
+      overlays.showToast('iCloud save synced');
+    }
+  };
+
   game = new StillpointGame(canvas, save, {
     onPhaseChange: (phase, choices, stats) => {
       hud.setVisible(phase === 'playing' || phase === 'levelup' || phase === 'paused');
+      if (phase === 'menu' && pendingCloudJson) {
+        const queued = pendingCloudJson;
+        pendingCloudJson = null;
+        applyCloudSaveJson(queued);
+      }
       const pauseBuild =
         phase === 'paused'
           ? {
@@ -98,19 +117,28 @@ function bootstrap(): void {
   });
 
   bridge.onCloudSave((cloudJson) => {
-    if (game.phase !== 'menu') return;
-    const incoming = parseMetaSaveJson(cloudJson);
-    if (!incoming) return;
-    const best = pickBetterSave(save, incoming);
-    if (best === incoming) {
-      game.replaceSave(best);
-      persistMetaSave(save);
-      overlays.refreshExternalState();
-      overlays.showToast('iCloud save synced');
+    if (game.phase !== 'menu') {
+      pendingCloudJson = cloudJson;
+      return;
     }
+    applyCloudSaveJson(cloudJson);
   });
 
-  bridge.onGameCenterChange(() => {
+  bridge.onGameCenterChange((ready) => {
+    if (ready) {
+      // Retroactively report any milestones & high scores earned offline or before Game Center auth completed
+      for (const mid of save.claimedMilestones) {
+        bridge.reportAchievement(mid, 100);
+      }
+      if (save.bestScore > 0) {
+        bridge.submitLeaderboardScore(save.selectedSector, save.bestScore, save.bestScore);
+      }
+      for (const [sec, sc] of Object.entries(save.bestScoreBySector)) {
+        if (typeof sc === 'number' && sc > 0) {
+          bridge.submitLeaderboardScore(sec, sc, save.bestScore);
+        }
+      }
+    }
     overlays.refreshExternalState();
   });
 
@@ -126,8 +154,11 @@ function bootstrap(): void {
     overlays.refreshExternalState();
   });
 
-  // Unlock WebAudio cleanly on very first menu tap on iOS
-  document.addEventListener('pointerdown', () => sound.unlock(), { passive: true });
+  // Unlock WebAudio cleanly on iOS WKWebView (pointerdown + touchend/click fallback)
+  const unlockAudio = () => sound.unlock();
+  document.addEventListener('pointerdown', unlockAudio, { passive: true });
+  document.addEventListener('touchend', unlockAudio, { passive: true });
+  document.addEventListener('click', unlockAudio, { passive: true });
 
   overlays.renderPhase('menu');
   game.startLoop();

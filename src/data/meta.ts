@@ -355,21 +355,34 @@ export function getMetaUpgradeCost(def: MetaUpgradeDef, currentLevel: number): n
 }
 
 function isValidEffectItem(x: unknown): x is EffectItem {
-  if (!x || typeof x !== 'object') return false;
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return false;
   const e = x as Partial<EffectItem>;
   const okNum = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
   if (!okNum(e.seed) || !okNum(e.floatVal) || !okNum(e.statCount)) return false;
-  if (e.slot === 'trail') return typeof e.effectId === 'string' && e.effectId in TRAILS && typeof e.uid === 'string';
-  if (e.slot === 'aura') return typeof e.effectId === 'string' && e.effectId in PARRY_FX && typeof e.uid === 'string';
+  if (typeof e.uid !== 'string' || e.uid.length === 0) return false;
+  if (e.slot === 'trail') return typeof e.effectId === 'string' && e.effectId in TRAILS;
+  if (e.slot === 'aura') return typeof e.effectId === 'string' && e.effectId in PARRY_FX;
   return false;
 }
 
+function sanitizeEffectItem(e: EffectItem): EffectItem {
+  return {
+    ...e,
+    seed: Math.max(0, Math.min(999, Math.floor(Math.abs(e.seed)))),
+    floatVal: Math.max(0, Math.min(0.9999, e.floatVal)),
+    striker: Boolean(e.striker),
+    statCount: Math.max(0, Math.floor(e.statCount)),
+    acquiredAt: typeof e.acquiredAt === 'number' && Number.isFinite(e.acquiredAt) ? e.acquiredAt : 0
+  };
+}
+
 function isValidCoatingItem(x: unknown): x is CoatingItem {
-  if (!x || typeof x !== 'object') return false;
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return false;
   const c = x as Partial<CoatingItem>;
   const okNum = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
   return (
     typeof c.uid === 'string' &&
+    c.uid.length > 0 &&
     typeof c.finishId === 'string' &&
     c.finishId in FINISHES &&
     okNum(c.seed) &&
@@ -378,11 +391,38 @@ function isValidCoatingItem(x: unknown): x is CoatingItem {
   );
 }
 
+function sanitizeCoatingItem(c: CoatingItem): CoatingItem {
+  return {
+    ...c,
+    seed: Math.max(0, Math.min(999, Math.floor(Math.abs(c.seed)))),
+    floatVal: Math.max(0, Math.min(0.9999, c.floatVal)),
+    striker: Boolean(c.striker),
+    kills: Math.max(0, Math.floor(c.kills)),
+    acquiredAt: typeof c.acquiredAt === 'number' && Number.isFinite(c.acquiredAt) ? c.acquiredAt : 0
+  };
+}
+
+function nonNegInt(v: unknown, def = 0): number {
+  return typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.floor(v)) : def;
+}
+
+function nonNegNum(v: unknown, def = 0): number {
+  return typeof v === 'number' && Number.isFinite(v) ? Math.max(0, v) : def;
+}
+
 export function parseMetaSaveJson(raw: string): MetaSave | null {
   const fallback = createDefaultSave();
   try {
     const parsed = JSON.parse(raw) as Partial<MetaSave>;
-    if (!parsed || typeof parsed !== 'object') return null;
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      Array.isArray(parsed) ||
+      typeof parsed.shards !== 'number' ||
+      !Array.isArray(parsed.unlockedVessels)
+    ) {
+      return null;
+    }
     const validMod = (id: unknown): id is ModuleId => typeof id === 'string' && id in MODULES;
 
     // Refund any old pre-v1.0.13 stat-stick loadout modules once so players can buy new theory-craft modules freely
@@ -511,9 +551,21 @@ export function parseMetaSaveJson(raw: string): MetaSave | null {
           ? VESSELS[selectedVessel].starterWeapon
           : 'pulse_lance';
 
+    const validMilestoneIds = new Set(MILESTONES.map((m) => m.id));
     const merged: MetaSave = {
       ...fallback,
       ...parsed,
+      shards: nonNegInt(parsed.shards, fallback.shards),
+      bestTimeSec: nonNegNum(parsed.bestTimeSec, 0),
+      bestScore: nonNegInt(parsed.bestScore, 0),
+      bestSingleParry: nonNegInt(parsed.bestSingleParry, 0),
+      totalRuns: nonNegInt(parsed.totalRuns, 0),
+      totalKills: nonNegInt(parsed.totalKills, 0),
+      totalParries: nonNegInt(parsed.totalParries, 0),
+      totalGrazes: nonNegInt(parsed.totalGrazes, 0),
+      bossesCleared: nonNegInt(parsed.bossesCleared, 0),
+      evolutionsCrafted: nonNegInt(parsed.evolutionsCrafted, 0),
+      noHitBossClears: nonNegInt(parsed.noHitBossClears, 0),
       upgrades: {
         ...fallback.upgrades,
         ...(parsed.upgrades ?? {})
@@ -582,13 +634,13 @@ export function parseMetaSaveJson(raw: string): MetaSave | null {
         : ['cyanide'],
       coatings:
         Array.isArray(parsed.coatings) && parsed.coatings.length > 0
-          ? parsed.coatings.filter(isValidCoatingItem)
+          ? parsed.coatings.filter(isValidCoatingItem).map(sanitizeCoatingItem)
           : fallback.coatings,
       equippedCoatingUid:
         typeof parsed.equippedCoatingUid === 'string'
           ? parsed.equippedCoatingUid
           : fallback.equippedCoatingUid,
-      effectItems,
+      effectItems: effectItems.map(sanitizeEffectItem),
       equippedTrailUid,
       equippedAuraUid,
       unlockedTrails: Array.from(
@@ -624,8 +676,18 @@ export function parseMetaSaveJson(raw: string): MetaSave | null {
             HEAT_ORDER.includes(h as HeatId)
           ) as HeatId[])
         : [],
-      sectorsCleared: Array.isArray(parsed.sectorsCleared) ? parsed.sectorsCleared : [],
-      claimedMilestones: Array.isArray(parsed.claimedMilestones) ? parsed.claimedMilestones : []
+      sectorsCleared: Array.isArray(parsed.sectorsCleared)
+        ? (Array.from(
+            new Set(parsed.sectorsCleared.filter((s) => SECTOR_ORDER.includes(s as SectorId)))
+          ) as SectorId[])
+        : [],
+      claimedMilestones: Array.isArray(parsed.claimedMilestones)
+        ? Array.from(
+            new Set(
+              parsed.claimedMilestones.filter((id): id is string => typeof id === 'string' && validMilestoneIds.has(id))
+            )
+          )
+        : []
     };
 
     if (!parsed.migratedToLoadout) {
@@ -660,25 +722,29 @@ export function parseMetaSaveJson(raw: string): MetaSave | null {
 }
 
 function saveProgressWeight(s: MetaSave): number {
+  // Use strictly monotonic lifetime progression metrics so spending shards, buying keys,
+  // scrapping cosmetics, or 5->1 Trade-Ups never lose weight against older snapshots.
   return (
-    s.totalRuns * 100 +
+    s.totalRuns * 120 +
     s.totalKills +
-    s.unlockedVessels.length * 250 +
-    s.unlockedWeapons.length * 140 +
-    s.unlockedCores.length * 250 +
-    s.unlockedModules.length * 120 +
-    s.coatings.length * 80 +
-    s.effectItems.length * 80 +
-    s.shards
+    Math.floor(s.totalGrazes * 0.5) +
+    s.bossesCleared * 160 +
+    s.sectorsCleared.length * 400 +
+    s.claimedMilestones.length * 220 +
+    s.unlockedVessels.length * 260 +
+    s.unlockedWeapons.length * 160 +
+    s.unlockedCores.length * 260 +
+    s.unlockedModules.length * 140 +
+    s.unlockedSectors.length * 300
   );
 }
 
 export function pickBetterSave(local: MetaSave, incoming: MetaSave): MetaSave {
-  // Prefer whichever save has clearly more progression or a newer timestamp when tied
+  // Prefer whichever save has clearly more monotonic lifetime progression, or newer savedAt when close/tied
   const wLocal = saveProgressWeight(local);
   const wInc = saveProgressWeight(incoming);
-  if (wInc > wLocal + 40) return incoming;
-  if (wLocal > wInc + 40) return local;
+  if (wInc > wLocal + 60) return incoming;
+  if (wLocal > wInc + 60) return local;
   return incoming.savedAt > local.savedAt ? incoming : local;
 }
 
@@ -705,12 +771,19 @@ export function loadMetaSave(): MetaSave {
   return best ?? fallback;
 }
 
-export function persistMetaSave(save: MetaSave): void {
+export function persistMetaSave(
+  save: MetaSave,
+  options?: { syncCloud?: boolean; touchTimestamp?: boolean }
+): void {
+  const syncCloud = options?.syncCloud ?? true;
+  const touchTimestamp = options?.touchTimestamp ?? true;
   try {
-    save.savedAt = Date.now();
+    if (touchTimestamp) {
+      save.savedAt = Date.now();
+    }
     const raw = JSON.stringify(save);
     localStorage.setItem(SAVE_STORAGE_KEY, raw);
-    bridge.syncSaveToNative(SAVE_STORAGE_KEY, raw);
+    bridge.syncSaveToNative(SAVE_STORAGE_KEY, raw, syncCloud);
   } catch {
     // Ignore storage errors
   }

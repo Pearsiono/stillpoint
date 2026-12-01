@@ -57,6 +57,7 @@ function isValidEntry(raw: unknown): raw is NewsEntry {
     typeof e.id === 'string' &&
     e.id.length > 0 &&
     typeof e.date === 'string' &&
+    (e.version === undefined || typeof e.version === 'string') &&
     (e.kind === 'announcement' || e.kind === 'patch') &&
     typeof e.title === 'string' &&
     typeof e.summary === 'string' &&

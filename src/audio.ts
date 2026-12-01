@@ -152,15 +152,25 @@ export class SoundEngine {
   private inGame = false;
   private inBoss = false;
   private sectorId: SectorId = 'drift';
-  private stillpointBlend = 0;
+  private stillpointBlend = -1;
+  private lifecycleSuspended = false;
   private lastXpAt = 0;
   private xpStreak = 0;
   private lastGrazeAt = 0;
+
+  private canPlaySfx(): boolean {
+    return Boolean(this.ctx && this.sfxGain && this.sfxEnabled && this.ctx.state === 'running');
+  }
 
   setSettings(music: boolean, sfx: boolean): void {
     this.musicEnabled = music;
     this.sfxEnabled = sfx;
     this.syncGains();
+    if (!music) {
+      this.stopSequencer();
+    } else if (this.unlocked && !this.lifecycleSuspended) {
+      this.startSequencer();
+    }
   }
 
   unlock(): void {
@@ -198,8 +208,8 @@ export class SoundEngine {
       this.sfxGain.gain.value = this.sfxEnabled ? 0.56 : 0;
       this.sfxGain.connect(this.masterGain);
 
-      // Pre-allocate a single reusable white-noise buffer to avoid per-hit GC churn on iOS
-      const noiseLen = Math.max(1, Math.floor(this.ctx.sampleRate * 0.2));
+      // Pre-allocate a single reusable 0.5s white-noise buffer to avoid per-hit GC churn on iOS
+      const noiseLen = Math.max(1, Math.floor(this.ctx.sampleRate * 0.5));
       const nb = this.ctx.createBuffer(1, noiseLen, this.ctx.sampleRate);
       const data = nb.getChannelData(0);
       for (let i = 0; i < noiseLen; i++) {
@@ -208,29 +218,46 @@ export class SoundEngine {
       this.noiseBuffer = nb;
     }
 
-    // Resume from both 'suspended' and iOS WebKit's 'interrupted' state
+    if (this.lifecycleSuspended) return;
+
+    // Resume from both 'suspended' and iOS WebKit's 'interrupted' state + silent buffer kick for WKWebView
     if ((this.ctx.state as string) !== 'running' && this.ctx.state !== 'closed') {
       this.ctx.resume().catch(() => {});
+      try {
+        const silent = this.ctx.createBuffer(1, 1, this.ctx.sampleRate);
+        const src = this.ctx.createBufferSource();
+        src.buffer = silent;
+        src.connect(this.ctx.destination);
+        src.onended = () => {
+          src.disconnect();
+        };
+        src.start(0);
+      } catch {
+        // Ignore silent unlock fallback errors
+      }
     }
     if (!this.unlocked) {
       this.unlocked = true;
       this.setSector(this.sectorId);
-      this.startSequencer();
+      if (this.musicEnabled) this.startSequencer();
     }
     this.syncGains();
   }
 
   setSuspended(hidden: boolean): void {
+    this.lifecycleSuspended = hidden;
     if (!this.ctx) return;
     if (hidden) {
-      if (this.ctx.state === 'running') this.ctx.suspend().catch(() => {});
-    } else if (
-      this.unlocked &&
-      (this.ctx.state as string) !== 'running' &&
-      this.ctx.state !== 'closed'
-    ) {
+      this.stopSequencer();
+      if (this.ctx.state !== 'suspended' && this.ctx.state !== 'closed') {
+        this.ctx.suspend().catch(() => {});
+      }
+    } else if (this.unlocked && this.ctx.state !== 'closed') {
       this.nextStepTime = 0;
-      this.ctx.resume().catch(() => {});
+      if ((this.ctx.state as string) !== 'running') {
+        this.ctx.resume().catch(() => {});
+      }
+      if (this.musicEnabled) this.startSequencer();
     }
   }
 
@@ -250,11 +277,15 @@ export class SoundEngine {
   }
 
   setStillpointBlend(blend: number): void {
-    this.stillpointBlend = Math.max(0, Math.min(1, blend));
-    if (!this.ctx || !this.musicFilter) return;
+    const clamped = Math.max(0, Math.min(1, blend));
+    if (this.stillpointBlend >= 0 && Math.abs(clamped - this.stillpointBlend) < 0.002) return;
+    this.stillpointBlend = clamped;
+    if (!this.ctx || !this.musicFilter || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
     const targetFreq = 7400 * Math.pow(0.048, this.stillpointBlend);
     const targetQ = 1.2 + this.stillpointBlend * 2.6;
+    this.musicFilter.frequency.cancelScheduledValues(now);
+    this.musicFilter.Q.cancelScheduledValues(now);
     this.musicFilter.frequency.setTargetAtTime(targetFreq, now, 0.045);
     this.musicFilter.Q.setTargetAtTime(targetQ, now, 0.045);
   }
@@ -266,8 +297,16 @@ export class SoundEngine {
     this.sfxGain.gain.setTargetAtTime(this.sfxEnabled ? 0.56 : 0.0, now, 0.03);
   }
 
+  private stopSequencer(): void {
+    if (this.seqTimer !== null) {
+      window.clearInterval(this.seqTimer);
+      this.seqTimer = null;
+    }
+    this.nextStepTime = 0;
+  }
+
   private startSequencer(): void {
-    if (this.seqTimer !== null) return;
+    if (this.seqTimer !== null || !this.musicEnabled || this.lifecycleSuspended) return;
     const lookahead = 0.12;
     this.seqTimer = window.setInterval(() => {
       if (!this.ctx || this.ctx.state !== 'running' || !this.musicEnabled || !this.musicGain) {
@@ -278,7 +317,7 @@ export class SoundEngine {
       const theme = SECTOR_THEMES[this.sectorId] ?? SECTOR_THEMES.drift;
       const stepDur = 60 / theme.bpm / 4;
       const ct = this.ctx.currentTime;
-      if (this.nextStepTime < ct - 0.15 || this.nextStepTime > ct + 1.0) {
+      if (this.nextStepTime < ct || this.nextStepTime > ct + 1.0) {
         this.nextStepTime = ct + 0.03;
       }
 
@@ -378,6 +417,11 @@ export class SoundEngine {
     osc.connect(flt);
     flt.connect(g);
     g.connect(this.musicGain);
+    osc.onended = () => {
+      osc.disconnect();
+      flt.disconnect();
+      g.disconnect();
+    };
     osc.start(startTime);
     osc.stop(startTime + dur + 0.04);
   }
@@ -407,6 +451,11 @@ export class SoundEngine {
     osc.connect(flt);
     flt.connect(g);
     g.connect(this.musicGain);
+    osc.onended = () => {
+      osc.disconnect();
+      flt.disconnect();
+      g.disconnect();
+    };
     osc.start(startTime);
     osc.stop(startTime + dur + 0.02);
   }
@@ -431,6 +480,10 @@ export class SoundEngine {
     osc.connect(g);
     g.connect(this.musicGain);
     if (sendDelay && this.delayNode) g.connect(this.delayNode);
+    osc.onended = () => {
+      osc.disconnect();
+      g.disconnect();
+    };
     osc.start(startTime);
     osc.stop(startTime + dur + 0.02);
   }
@@ -455,6 +508,11 @@ export class SoundEngine {
     flt.connect(g);
     g.connect(this.musicGain);
     if (this.delayNode) g.connect(this.delayNode);
+    osc.onended = () => {
+      osc.disconnect();
+      flt.disconnect();
+      g.disconnect();
+    };
     osc.start(startTime);
     osc.stop(startTime + dur + 0.03);
   }
@@ -470,6 +528,10 @@ export class SoundEngine {
     g.gain.exponentialRampToValueAtTime(0.001, startTime + 0.13);
     osc.connect(g);
     g.connect(this.musicGain);
+    osc.onended = () => {
+      osc.disconnect();
+      g.disconnect();
+    };
     osc.start(startTime);
     osc.stop(startTime + 0.14);
   }
@@ -492,12 +554,17 @@ export class SoundEngine {
     src.connect(flt);
     flt.connect(g);
     g.connect(this.musicGain);
+    src.onended = () => {
+      src.disconnect();
+      flt.disconnect();
+      g.disconnect();
+    };
     src.start(startTime);
     src.stop(startTime + dur + 0.01);
   }
 
   private playNoiseTick(dur: number, vol: number, startTime: number, toMusic = false): void {
-    if (!this.ctx || !this.noiseBuffer) return;
+    if (!this.ctx || !this.noiseBuffer || this.ctx.state !== 'running') return;
     const dest = toMusic ? this.musicGain : this.sfxGain;
     if (!dest) return;
     const src = this.ctx.createBufferSource();
@@ -514,13 +581,19 @@ export class SoundEngine {
     src.connect(filter);
     filter.connect(g);
     g.connect(dest);
+    src.onended = () => {
+      src.disconnect();
+      filter.disconnect();
+      g.disconnect();
+    };
     src.start(startTime);
     src.stop(startTime + dur + 0.01);
   }
 
   // ---------- SFX ----------
   playStillpointEnter(): void {
-    if (!this.ctx || !this.sfxGain || !this.sfxEnabled) return;
+    if (!this.canPlaySfx()) return;
+    if (!this.ctx || !this.sfxGain) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
@@ -548,7 +621,8 @@ export class SoundEngine {
   }
 
   playStillpointExit(): void {
-    if (!this.ctx || !this.sfxGain || !this.sfxEnabled) return;
+    if (!this.canPlaySfx()) return;
+    if (!this.ctx || !this.sfxGain) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
@@ -564,7 +638,8 @@ export class SoundEngine {
   }
 
   playCoreBurst(intensity: number, isHeavy: boolean): void {
-    if (!this.ctx || !this.sfxGain || !this.sfxEnabled) return;
+    if (!this.canPlaySfx()) return;
+    if (!this.ctx || !this.sfxGain) return;
     const now = this.ctx.currentTime;
     const baseIdx = Math.min(PENTATONIC_HZ.length - 3, 2 + Math.min(5, Math.floor(intensity / 2)));
     const chord = isHeavy
@@ -589,7 +664,8 @@ export class SoundEngine {
   }
 
   playGraze(combo: number): void {
-    if (!this.ctx || !this.sfxGain || !this.sfxEnabled) return;
+    if (!this.canPlaySfx()) return;
+    if (!this.ctx || !this.sfxGain) return;
     const t = performance.now();
     if (t - this.lastGrazeAt < 42) return;
     this.lastGrazeAt = t;
@@ -612,7 +688,8 @@ export class SoundEngine {
   private lastShootByStyle: Record<string, number> = {};
 
   playShoot(style: 'pulse' | 'rail' | 'zap' | 'mortar' | 'dagger'): void {
-    if (!this.ctx || !this.sfxGain || !this.sfxEnabled) return;
+    if (!this.canPlaySfx()) return;
+    if (!this.ctx || !this.sfxGain) return;
     const t = performance.now();
     const minGap = style === 'rail' ? 85 : style === 'pulse' ? 75 : style === 'mortar' ? 70 : style === 'zap' ? 55 : 50;
     if (t - (this.lastShootByStyle[style] ?? 0) < minGap) return;
@@ -661,7 +738,8 @@ export class SoundEngine {
   }
 
   playXp(): void {
-    if (!this.ctx || !this.sfxGain || !this.sfxEnabled) return;
+    if (!this.canPlaySfx()) return;
+    if (!this.ctx || !this.sfxGain) return;
     const t = performance.now();
     if (t - this.lastXpAt < 50) return;
     if (t - this.lastXpAt > 650) this.xpStreak = 0;
@@ -684,7 +762,8 @@ export class SoundEngine {
   }
 
   playLevelUp(): void {
-    if (!this.ctx || !this.sfxGain || !this.sfxEnabled) return;
+    if (!this.canPlaySfx()) return;
+    if (!this.ctx || !this.sfxGain) return;
     const now = this.ctx.currentTime;
     [440.0, 523.25, 659.25, 880.0].forEach((freq, i) => {
       if (!this.ctx || !this.sfxGain) return;
@@ -703,7 +782,8 @@ export class SoundEngine {
   }
 
   playBossWarn(): void {
-    if (!this.ctx || !this.sfxGain || !this.sfxEnabled) return;
+    if (!this.canPlaySfx()) return;
+    if (!this.ctx || !this.sfxGain) return;
     const now = this.ctx.currentTime;
     for (let i = 0; i < 3; i++) {
       const st = now + i * 0.38;
@@ -722,7 +802,8 @@ export class SoundEngine {
   }
 
   playBossDefeat(): void {
-    if (!this.ctx || !this.sfxGain || !this.sfxEnabled) return;
+    if (!this.canPlaySfx()) return;
+    if (!this.ctx || !this.sfxGain) return;
     const now = this.ctx.currentTime;
     const boom = this.ctx.createOscillator();
     const bg = this.ctx.createGain();
@@ -753,7 +834,8 @@ export class SoundEngine {
   }
 
   playPlayerHit(): void {
-    if (!this.ctx || !this.sfxGain || !this.sfxEnabled) return;
+    if (!this.canPlaySfx()) return;
+    if (!this.ctx || !this.sfxGain) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
@@ -770,7 +852,8 @@ export class SoundEngine {
   }
 
   playReactorStall(): void {
-    if (!this.ctx || !this.sfxGain || !this.sfxEnabled) return;
+    if (!this.canPlaySfx()) return;
+    if (!this.ctx || !this.sfxGain) return;
     const now = this.ctx.currentTime;
     // Heavy industrial stall power-down groan + steam vent hiss
     this.playNoiseTick(0.22, 0.26, now, false);
@@ -793,7 +876,8 @@ export class SoundEngine {
   }
 
   playCiws(): void {
-    if (!this.ctx || !this.sfxGain || !this.sfxEnabled) return;
+    if (!this.canPlaySfx()) return;
+    if (!this.ctx || !this.sfxGain) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
@@ -809,7 +893,8 @@ export class SoundEngine {
   }
 
   playShieldBlock(): void {
-    if (!this.ctx || !this.sfxGain || !this.sfxEnabled) return;
+    if (!this.canPlaySfx()) return;
+    if (!this.ctx || !this.sfxGain) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
@@ -825,7 +910,8 @@ export class SoundEngine {
   }
 
   playCrateTick(pitch = 1): void {
-    if (!this.ctx || !this.sfxGain || !this.sfxEnabled) return;
+    if (!this.canPlaySfx()) return;
+    if (!this.ctx || !this.sfxGain) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
@@ -841,7 +927,8 @@ export class SoundEngine {
   }
 
   playCrateReveal(rarityOrder: number): void {
-    if (!this.ctx || !this.sfxGain || !this.sfxEnabled) return;
+    if (!this.canPlaySfx()) return;
+    if (!this.ctx || !this.sfxGain) return;
     const now = this.ctx.currentTime;
     const notes =
       rarityOrder >= 4
