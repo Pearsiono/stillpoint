@@ -1,92 +1,195 @@
-# STILLPOINT — App Store 1.0 Release Checklist
+# STILLPOINT — App Store 1.0 Release Guide
 
-Everything in the codebase is now configured for both **Sideloadly testing** (automatic on every push to `main`) and **signed App Store / TestFlight releases** (manual trigger via GitHub Actions, no Mac required).
+Everything in the codebase is wired for both **Sideloadly playtesting** (automatic on push to `main`) and **signed App Store / TestFlight releases** (one-click manual GitHub Actions workflow — **no Mac required**).
 
 ---
 
-## 1. Enable GitHub Pages (Privacy & Support URLs)
-1. Open your GitHub repo **Settings -> Pages**.
-2. Set **Source** to **Deploy from a branch**, branch **`main`**, folder **`/docs`**, and save.
-3. Paste these URLs into App Store Connect:
+## 1. Enable GitHub Pages (Privacy, Support & Live Patch Notes)
+1. Open GitHub repo **Settings -> Pages**.
+2. Set **Source** to **Deploy from a branch**, branch **`main`**, folder **`/docs`**, and **Save**.
+3. Confirm these URLs load cleanly in your browser:
    - Privacy Policy URL: `https://pearsiono.github.io/stillpoint/privacy.html`
    - Support URL: `https://pearsiono.github.io/stillpoint/support.html`
+   - Live Patch Notes feed: `https://pearsiono.github.io/stillpoint/news.json`
+   - Public Changelog: `https://pearsiono.github.io/stillpoint/changelog.html`
+
+> **Posting live patch notes later (no app update needed):** Edit `docs/news.json` on `main` and push! Every installed copy fetches it in the background and lights up the Dispatch dot whenever a new `id` appears.
 
 ---
 
-## 2. Apple Developer Portal & App Store Connect Setup
-1. Register App ID **`com.pearsiono.stillpoint`** in Apple Developer Portal with capabilities:
-   - **Game Center**
-   - **iCloud -> Key-Value Storage**
-2. Create an **Apple Distribution** certificate (export as `.p12` with a password) and an **App Store Connect** provisioning profile for `com.pearsiono.stillpoint`.
-3. Create an **App Store Connect API Key** (Users and Access -> Integrations -> App Store Connect API -> Role: App Manager) and download the `.p8` file.
-4. Create the app **STILLPOINT** in App Store Connect:
-   - Bundle ID: `com.pearsiono.stillpoint`
-   - App Privacy: Declare **Data Not Linked to You** -> Advertising Data, Device ID, Diagnostics, Product Interaction (for Google AdMob optional rewarded ads) and enable **Tracking** if using ATT personalized ads. (GoogleMobileAds v12 and GoogleUserMessagingPlatform v3 bundle their own privacy manifests alongside our app manifest; UMP GDPR/regional consent and the Settings -> Ad privacy options button are wired automatically.)
-   - AdMob Privacy & Messaging: In your AdMob console -> **Privacy & messaging**, create and publish a **European regulations (GDPR)** message for your iOS app so UMP serves the consent form to EEA/UK/CH players before ads initialize.
-   - Export Compliance: `ITSAppUsesNonExemptEncryption` is already set to `NO` in `Info.plist`.
-
-### Posting Live Dev Announcements (No App Update Needed!)
-Once GitHub Pages is enabled on `/docs`, simply edit `docs/news.json` on `main` and push! Every installed copy of STILLPOINT fetches `https://pearsiono.github.io/stillpoint/news.json` in the background and lights up the gold Dispatch dot whenever a new entry `id` appears.
-Public changelog URL: `https://pearsiono.github.io/stillpoint/changelog.html`
-
-### Game Center IDs (wired in `src/bridge.ts` & `src/data/meta.ts`)
-Create these in App Store Connect -> Services -> Game Center (optional; uncreated IDs are safely ignored):
-
-**Leaderboards (Integer, High-to-Low):**
-- `stillpoint_lb_overall` — Overall High Score
-- `stillpoint_lb_drift` — Ash Flats High Score
-- `stillpoint_lb_helix` — Sunken Metro High Score
-- `stillpoint_lb_furnace` — Slag Foundry High Score
-- `stillpoint_lb_singularity` — The Monolith High Score
-
-**Achievements (mapped to Trials in `src/data/meta.ts`):**
-- `stillpoint_ach_first_blood` (Initiate — 50 kills)
-- `stillpoint_ach_slayer_500` (Reaper — 500 kills)
-- `stillpoint_ach_slayer_2000` (Wasteland Scourge — 2,000 kills)
-- `stillpoint_ach_parry_25` (Close Call — 60 grazes)
-- `stillpoint_ach_graze_200` (Razor Edge — 200 grazes)
-- `stillpoint_ach_parry_150` (Tempest — 350 grazes)
-- `stillpoint_ach_parry_burst_8` (Graze Streak — 12× graze combo)
-- `stillpoint_ach_graze_20` (Untouchable — 20× graze combo)
-- `stillpoint_ach_evo_1` (Catalyst — 1 evolution)
-- `stillpoint_ach_evo_5` (Alchemist — 5 evolutions)
-- `stillpoint_ach_boss_1` (Weaver Fall — 1 boss)
-- `stillpoint_ach_boss_2` (Seraph Fall — 2 bosses)
-- `stillpoint_ach_boss_3` (Archon Fall — 3 bosses)
-- `stillpoint_ach_no_hit_boss` (Untouched — No-hit boss)
-- `stillpoint_ach_sector_drift` (Ash Clear)
-- `stillpoint_ach_sector_helix` (Metro Clear)
-- `stillpoint_ach_sector_furnace` (Foundry Clear)
-- `stillpoint_ach_sector_singularity` (Monolith Clear)
-- `stillpoint_ach_heat_clear_2` (Pressure Test — Clear with 2+ Modifiers)
-- `stillpoint_ach_score_50k` (High Signal — 50,000 score)
-- `stillpoint_ach_trophies_8` (Ascendant — 12 trials)
+## 2. Google AdMob Setup (Optional Rewarded Ads)
+1. In [Google AdMob](https://admob.google.com/), add a new **iOS** app for **STILLPOINT** (select *"Not yet listed on a supported app store"* until Apple approves 1.0).
+2. Create **1 Rewarded** ad unit (e.g. `Armory Scanner Boost`).
+3. Copy your two live IDs:
+   - `ADMOB_IOS_APP_ID` (`ca-app-pub-XXXXXXXXXXXXXXXX~YYYYYYYYYY`)
+   - `ADMOB_REWARDED_UNIT_ID` (`ca-app-pub-XXXXXXXXXXXXXXXX/YYYYYYYYYY`)
+4. In AdMob -> **Privacy & messaging**, create and publish a **European regulations (GDPR)** message for your iOS app so the UMP SDK already wired into `GameViewController.swift` serves consent cleanly in EEA/UK/CH.
+5. *(Right after App Store approval)* Link your live App Store listing inside AdMob so live ads fill reliably, and optionally publish your `app-ads.txt` line at your developer domain root (e.g., `https://pearsiono.github.io/app-ads.txt` via a `Pearsiono.github.io` repo).
 
 ---
 
-## 3. Add GitHub Secrets for 1-Click TestFlight Uploads
-In GitHub Repo **Settings -> Secrets and variables -> Actions**, add:
-- `APPLE_CERTIFICATE_BASE64`: base64 of your `.p12` distribution cert
-- `APPLE_CERTIFICATE_PASSWORD`: password used to export the `.p12`
-- `APPLE_PROVISIONING_PROFILE_BASE64`: base64 of your `.mobileprovision` file
-- `KEYCHAIN_PASSWORD`: any random string for the temporary CI keychain
-- `APP_STORE_CONNECT_API_KEY_ID`: Key ID from App Store Connect
-- `APP_STORE_CONNECT_ISSUER_ID`: Issuer UUID from App Store Connect
-- `APP_STORE_CONNECT_PRIVATE_KEY`: full contents of your `AuthKey_XXXXXX.p8` file
-- `ADMOB_IOS_APP_ID`: your live AdMob iOS App ID (`ca-app-pub-XXXXXXXXXXXXXXXX~YYYYYYYYYY`)
-- `ADMOB_REWARDED_UNIT_ID`: your live AdMob Rewarded Ad Unit ID (`ca-app-pub-XXXXXXXXXXXXXXXX/YYYYYYYYYY`)
+## 3. Apple Developer Portal & Windows No-Mac Signing
+1. **Register App ID:** In [Apple Developer Portal](https://developer.apple.com/account/) -> **Identifiers** -> `+` -> **App IDs** -> **App**:
+   - Bundle ID (Explicit): **`com.pearsiono.stillpoint`**
+   - Capabilities: enable **Game Center** and **iCloud** (check **Key-Value Storage**).
+2. **Generate CSR on Windows:** Run in PowerShell from the repo root:
+   ```powershell
+   .\scripts\apple-signing-setup.ps1 -Step csr
+   ```
+   This creates `signing_local\stillpoint_ios.csr` (automatically gitignored).
+3. **Create Distribution Certificate:** In Apple Developer Portal -> **Certificates** -> `+` -> **Apple Distribution**, upload `signing_local\stillpoint_ios.csr`, and download `distribution.cer` into `signing_local\`.
+4. **Create App Store Provisioning Profile:** In **Profiles** -> `+` -> **App Store Connect**, pick **`com.pearsiono.stillpoint`** and your **Apple Distribution** certificate, download the `.mobileprovision` file into `signing_local\`.
+5. **Package `.p12` + Base64 Secrets on Windows:** Run:
+   ```powershell
+   .\scripts\apple-signing-setup.ps1 -Step bundle
+   ```
+   This builds a macOS-compatible `.p12` and opens `signing_local\GITHUB_SECRETS.txt` with your first 4 secrets ready to paste.
+6. **Create App Store Connect API Key:** In [App Store Connect](https://appstoreconnect.apple.com/) -> **Users and Access -> Integrations -> App Store Connect API** -> `+`, Role: **App Manager**, download `AuthKey_XXXXXXXXXX.p8` and note your **Key ID** and **Issuer ID**.
 
-> **Guard rail:** `Release to TestFlight / App Store` blocks uploads if either AdMob secret is missing or still uses Google's test publisher ID (`ca-app-pub-3940256099942544`). For internal TestFlight-only smoke tests before your AdMob IDs are ready, explicitly check `allow_test_ads` when dispatching the workflow.
+### Add the 9 GitHub Actions Secrets
+In GitHub Repo **Settings -> Secrets and variables -> Actions -> New repository secret**, add:
+- `APPLE_CERTIFICATE_BASE64` *(from `signing_local\GITHUB_SECRETS.txt`)*
+- `APPLE_CERTIFICATE_PASSWORD` *(from `signing_local\GITHUB_SECRETS.txt`)*
+- `APPLE_PROVISIONING_PROFILE_BASE64` *(from `signing_local\GITHUB_SECRETS.txt`)*
+- `KEYCHAIN_PASSWORD` *(from `signing_local\GITHUB_SECRETS.txt`)*
+- `APP_STORE_CONNECT_API_KEY_ID` *(10-character Key ID)*
+- `APP_STORE_CONNECT_ISSUER_ID` *(Issuer UUID)*
+- `APP_STORE_CONNECT_PRIVATE_KEY` *(full text contents of `AuthKey_XXXXXX.p8`)*
+- `ADMOB_IOS_APP_ID` *(live `ca-app-pub-XXXXXXXXXXXXXXXX~YYYYYYYYYY`)*
+- `ADMOB_REWARDED_UNIT_ID` *(live `ca-app-pub-XXXXXXXXXXXXXXXX/YYYYYYYYYY`)*
 
-Then open **Actions -> Release to TestFlight / App Store -> Run workflow**!
-That workflow compiles with `STILLPOINT_APP_STORE_SERVICES=YES` and `ios/Stillpoint/Stillpoint.entitlements`, enabling iCloud KVS and Game Center automatically, while regular pushes keep generating unsigned Sideloadly IPAs with `STILLPOINT_APP_STORE_SERVICES=NO`.
+> **Guard rail:** `Release to TestFlight / App Store` blocks uploads if either AdMob secret is missing or still uses Google's test ID (`ca-app-pub-3940256099942544`). For internal TestFlight-only smoke tests before AdMob is ready, check `allow_test_ads` when dispatching the workflow.
 
 ---
 
-## 4. Screenshots & Store Listing
-Capture 4 to 6 portrait screenshots on your iPhone (6.9" / 6.5" display class):
-1. Mid-combat Stillpoint bullet-time with grazing & Core trigger
-2. Boss fight with bullet curtain & weapon evolutions firing
-3. Level-up 3-card upgrade / Evolution draft
+## 4. App Store Connect Copy-Paste Listing
+
+Create the app in **App Store Connect -> My Apps -> `+` -> New App**:
+- **Platform:** iOS *(iPhone-only via `TARGETED_DEVICE_FAMILY=1` — no iPad screenshots needed)*
+- **Bundle ID:** `com.pearsiono.stillpoint`
+- **SKU:** `stillpoint-ios-01`
+- **Primary Category:** Games -> **Action** *(Secondary: **Arcade**)*
+- **Price:** Free *(no In-App Purchases)*
+- **Privacy Policy URL:** `https://pearsiono.github.io/stillpoint/privacy.html`
+- **Support URL:** `https://pearsiono.github.io/stillpoint/support.html`
+
+### Name & Subtitle
+- **Name (10/30):** `STILLPOINT`
+- **Subtitle (28/30):** `One-Thumb Bullet-Hell Action`
+
+### Promotional Text (162/170)
+```
+Hold to weave, lift your thumb to freeze time. Master 5 sectors, 16 evolving weapons, and twin-mounted Ship Equipment — 100% free, offline-ready, zero forced ads.
+```
+
+### Keywords (99/100)
+```
+roguelike,shmup,arcade,shooter,offline,slow motion,sci fi,survivor,spaceship,dodge,waves,boss,retro
+```
+
+### Description
+```
+STILLPOINT is a tactile, hand-painted bullet-hell roguelike built from the ground up for one-thumb portrait play on iPhone.
+
+HOLD TO WEAVE. LIFT TO SLOW TIME.
+Your weapons fire automatically so every ounce of attention stays on threading bullet curtains. Drag anywhere to dodge and graze incoming fire for Focus, then lift your thumb to enter Stillpoint slow-motion and trigger your ship's Core. Manage your gauge carefully — drain Focus to zero and your reactor stalls, locking out slow-motion until it vents.
+
+FIVE DISTINCT WASTELAND SECTORS
+Each sector brings its own original synth soundtrack and movement-driven hazard:
+• 01 Iron Runway — Open tarmac, pure bullet-hell precision
+• 02 Ash Flats — Telegraphed Dust Squalls that curve enemy fire and push tailwinds
+• 03 Sunken Metro — Destructible Subway Pillars for cover & high-voltage Third-Rail surges
+• 04 Slag Foundry — Cycling Smelter Grates that roast kited foes and vaporize shots
+• 05 The Monolith — Gravity Wells and golden Chrono Rifts that warp trajectories & double charge
+
+DEEP BUILDCRAFTING — ZERO PAYWALLS
+• 12 Ships, 16 Dual-State Weapons (+ Lv5 Catalyst Evolutions), and 9 Swappable Cores — mix freely in the Hangar
+• 6 Ship Equipment (AUX) Drop-Pod Systems — mount and upgrade CIWS Phalanx, Target Painter, ECM Jammer, Aegis Buckler, Holo-Decoy, or Welder Drone mid-run, or double down with Twin AUX hardpoints
+• 24 Pick-10 Loadout Modules (with risk-reward negative-cost traits) saved across 3 presets, plus 20 Wildcard Relics, 8 Pacts, and 5 Stackable Difficulty Modifiers
+• 21 Ship Coating Families, 8 Thruster Trails, and 8 Stillpoint Auras earned purely through gameplay — featuring deterministic Pattern Seeds, Float Wear, exact "1 IN N" rarity odds, and 5-to-1 Trade-Ups
+
+BUILT FOR IPHONE
+• Choice of Floating Stick or Direct 1:1 Drag controls
+• Full offline play, iCloud save sync, Game Center leaderboards & trials, and Core Haptics
+• Ambient audio mixing (never pauses your Spotify or Apple Music)
+• 100% Free — zero forced ads, zero banners, zero in-app purchases (optional rewarded Armory boost only)
+```
+
+### App Privacy Questionnaire (App Store Connect -> App Privacy)
+- **Do you or your third-party partners collect data from this app?** -> **Yes** *(from Google AdMob SDK for optional rewarded ads)*
+- Select these 4 types under **Data Not Linked to You**:
+  1. **Usage Data -> Advertising Data** *(Third-Party Advertising, Analytics, Fraud Prevention)* — **Used for Tracking: Yes**
+  2. **Usage Data -> Product Interaction** *(Third-Party Advertising, Analytics)* — **Used for Tracking: Yes**
+  3. **Identifiers -> Device ID** *(Third-Party Advertising, Fraud Prevention)* — **Used for Tracking: Yes**
+  4. **Diagnostics -> Crash Data / Performance Data** *(Analytics, App Functionality)* — **Used for Tracking: No**
+- *Already baked into the binary:* `PrivacyInfo.xcprivacy`, `NSUserTrackingUsageDescription`, 42 `SKAdNetworkItems`, and `ITSAppUsesNonExemptEncryption = NO`.
+
+### Age Rating Questionnaire
+- Select **Infrequent/Mild** for *Cartoon or Fantasy Violence* (arcade spaceship combat); **None** for all other categories (no real-money gambling, no IAP, no user-generated content, no unrestricted web access). Target rating: **9+**.
+
+### App Review Information -> Notes
+```
+No login or account is required. All gameplay works fully offline and there are no in-app purchases.
+
+Optional rewarded video ads (via Google AdMob, which triggers the App Tracking Transparency prompt) are strictly opt-in and only accessible from Armory -> Scanner Boost ("Watch ad"). Players can decline tracking and still play the full game and earn all rewards.
+```
+
+### Screenshots (Capture 4–6 Portrait Shots on Your iPhone — 6.9" / 6.5" Class)
+1. Mid-combat Stillpoint slow-motion with bullet grazing & Core trigger
+2. Boss fight with weapon evolutions & twin AUX firing
+3. Level-up Evolution or Supply Drop Pod draft cards
 4. Hangar & Pick-10 Loadout buildcrafting screen
-5. Armory Crate / Coating inspect showcase
+5. Armory Crate / `"1 IN N"` Coating reveal showcase
+
+---
+
+## 5. Game Center IDs (App Store Connect -> Services -> Game Center)
+*(Optional — uncreated IDs are safely ignored, so you can set up the 6 leaderboards first and add achievements anytime.)*
+
+### Leaderboards (6 — Classic/Single, Integer, High-to-Low)
+| Leaderboard ID | Display Name |
+| --- | --- |
+| `stillpoint_lb_overall` | Overall High Score |
+| `stillpoint_lb_proving` | Iron Runway High Score |
+| `stillpoint_lb_drift` | Ash Flats High Score |
+| `stillpoint_lb_helix` | Sunken Metro High Score |
+| `stillpoint_lb_furnace` | Slag Foundry High Score |
+| `stillpoint_lb_singularity` | The Monolith High Score |
+
+### Achievements (22 — mapped to Trials in `src/data/meta.ts`)
+| Achievement ID | Trial Name | Unlock Requirement |
+| --- | --- | --- |
+| `stillpoint_ach_first_blood` | Initiate | 50 kills |
+| `stillpoint_ach_slayer_500` | Reaper | 500 kills |
+| `stillpoint_ach_slayer_2000` | Wasteland Scourge | 2,000 kills |
+| `stillpoint_ach_parry_25` | Close Call | 60 grazes |
+| `stillpoint_ach_graze_200` | Razor Edge | 200 grazes |
+| `stillpoint_ach_parry_150` | Tempest | 350 grazes |
+| `stillpoint_ach_parry_burst_8` | Graze Streak | 12× graze combo |
+| `stillpoint_ach_graze_20` | Untouchable | 20× graze combo |
+| `stillpoint_ach_evo_1` | Catalyst | 1 evolution |
+| `stillpoint_ach_evo_5` | Alchemist | 5 evolutions |
+| `stillpoint_ach_boss_1` | Weaver Fall | 1 boss cleared |
+| `stillpoint_ach_boss_2` | Seraph Fall | 2 bosses cleared |
+| `stillpoint_ach_boss_3` | Archon Fall | 3 bosses cleared |
+| `stillpoint_ach_no_hit_boss` | Untouched | No-hit boss clear |
+| `stillpoint_ach_sector_proving` | Runway Clear | Clear Iron Runway |
+| `stillpoint_ach_sector_drift` | Ash Clear | Clear Ash Flats |
+| `stillpoint_ach_sector_helix` | Metro Clear | Clear Sunken Metro |
+| `stillpoint_ach_sector_furnace` | Foundry Clear | Clear Slag Foundry |
+| `stillpoint_ach_sector_singularity` | Monolith Clear | Clear The Monolith |
+| `stillpoint_ach_heat_clear_2` | Pressure Test | Clear with 2+ Modifiers |
+| `stillpoint_ach_score_50k` | High Signal | 50,000 score |
+| `stillpoint_ach_trophies_8` | Ascendant | 12 trials complete |
+
+---
+
+## 6. Build, TestFlight Smoke Test & Submit
+1. Open GitHub **Actions -> Release to TestFlight / App Store -> Run workflow** (`marketing_version: 1.0.0`, `upload_to_testflight: true`, `allow_test_ads: false`).
+2. Wait ~10 minutes for the build to finish processing in App Store Connect -> **TestFlight**, then install it on your iPhone via the TestFlight app.
+3. Verify the 4 App Store-only services on-device:
+   - New Metal-Slug HD App Icon appears on the iPhone home screen.
+   - Game Center signs in and opens Leaderboards cleanly.
+   - ATT prompt appears cleanly without clashing with Game Center or audio.
+   - iCloud sync restores your save after deleting & reinstalling, and Armory -> **Watch ad** behaves cleanly.
+4. Back in App Store Connect -> **App Store** tab -> select your verified TestFlight build -> **Add for Review -> Submit to App Review**!

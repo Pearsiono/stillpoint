@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>STILLPOINT — Support</title>
+  <link rel="icon" type="image/png" href="icon.png" />
   <style>
     :root { --bg: #141418; --card: #1c1c22; --line: #2d2c34; --ink: #ece3d3; --muted: #a89f91; --gold: #e2a93b; --accent: #4cb5ab; }
     * { box-sizing: border-box; }
@@ -14,6 +15,7 @@
     p, li { color: #d5ccbc; font-size: 14.5px; }
     .meta { font-size: 12.5px; color: var(--muted); margin-bottom: 20px; }
     a { color: var(--accent); }
+    code { background: #141418; padding: 1px 5px; border: 1px solid var(--line); font-size: 13px; }
     nav { margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 13px; display: flex; gap: 16px; }
   </style>
 </head>
@@ -24,11 +26,16 @@
 
     <h2>Controls &amp; Core Mechanics</h2>
     <ul>
-      <li><strong>Move:</strong> Hold and drag anywhere on the screen. You can switch between Floating Stick and Direct 1:1 Drag inside Settings or the Pause menu.</li>
+      <li><strong>Move:</strong> Hold and drag anywhere on the screen. Weapons fire automatically so you can focus on weaving and positioning. Switch between Floating Stick and Direct 1:1 Drag anytime inside Settings or the Pause menu.</li>
       <li><strong>Stillpoint:</strong> Lift your thumb to slow time and activate your equipped Core.</li>
-      <li><strong>Focus &amp; Reactor Stall:</strong> Moving and grazing enemy shots recharge Focus. Drain Focus all the way to 0% and your reactor stalls for 2.4s, locking out slow-motion until it clears.</li>
-      <li><strong>Evolutions:</strong> Level any weapon to LV 5 while holding its paired passive to unlock its Evolved form. Pause anytime to inspect evolution pairs.</li>
+      <li><strong>Focus &amp; Reactor Stall:</strong> Moving and grazing enemy shots recharge Focus. Draining Focus all the way to 0% triggers a 2.4s Reactor Stall, locking out slow-motion until it clears.</li>
+      <li><strong>Weapon Evolutions:</strong> Level any weapon to LV 5 while holding its paired passive to unlock its Evolved form. Pause anytime to inspect evolution pairs.</li>
+      <li><strong>Ship Equipment (AUX) &amp; Drop Pods:</strong> Collect supply Drop Pods mid-run to mount up to 2 tactical utility systems (CIWS Phalanx, Target Painter, ECM Jammer, Aegis Buckler, Holo-Decoy, or Welder Drone) — including twin-mounting the same system twice.</li>
+      <li><strong>5 Sectors:</strong> Start on open tarmac in Iron Runway, then take on Dust Squalls (Ash Flats), Subway Pillars &amp; Third Rail (Sunken Metro), Smelter Grates (Slag Foundry), and Gravity &amp; Chrono Rifts (The Monolith).</li>
     </ul>
+
+    <h2>Armory Crates &amp; Drop Odds</h2>
+    <p>Every crate, key, coating, trail, and aura is earned through gameplay with zero in-app purchases. Every Armory item displays its exact <code>1 IN N</code> rarity odds factoring in tier, float wear, rare pattern seeds, and Striker chance.</p>
 
     <h2>Backing Up or Restoring Progress</h2>
     <p>Progress syncs automatically via iCloud on signed-in devices. You can also export or restore a manual <code>SP1:...</code> backup code inside Settings &rarr; Backup / Restore.</p>
@@ -38,6 +45,7 @@
 
     <nav>
       <a href="index.html">Home</a>
+      <a href="changelog.html">Dev Dispatch</a>
       <a href="privacy.html">Privacy Policy</a>
     </nav>
   </main>

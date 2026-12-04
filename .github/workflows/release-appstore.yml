@@ -23,6 +23,36 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Validate required signing & App Store secrets
+        env:
+          BUILD_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          P12_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          BUILD_PROVISION_PROFILE_BASE64: ${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+          UPLOAD_TO_TESTFLIGHT: ${{ inputs.upload_to_testflight }}
+        run: |
+          MISSING=""
+          for VAR in BUILD_CERTIFICATE_BASE64 P12_PASSWORD BUILD_PROVISION_PROFILE_BASE64 KEYCHAIN_PASSWORD; do
+            if [ -z "${!VAR}" ]; then
+              MISSING="$MISSING $VAR"
+            fi
+          done
+          if [ "$UPLOAD_TO_TESTFLIGHT" = "true" ]; then
+            for VAR in ASC_KEY_ID ASC_ISSUER_ID ASC_PRIVATE_KEY; do
+              if [ -z "${!VAR}" ]; then
+                MISSING="$MISSING $VAR"
+              fi
+            done
+          fi
+          if [ -n "$MISSING" ]; then
+            echo "::error::Missing required GitHub Actions secrets:$MISSING"
+            echo "Add them in GitHub -> Settings -> Secrets and variables -> Actions (see APPSTORE_RELEASE.md)."
+            exit 1
+          fi
+
       - name: Validate AdMob production IDs
         env:
           ADMOB_IOS_APP_ID: ${{ secrets.ADMOB_IOS_APP_ID }}
@@ -87,8 +117,8 @@ jobs:
           PP_PATH=$RUNNER_TEMP/build_pp.mobileprovision
           KEYCHAIN_PATH=$RUNNER_TEMP/app-signing.keychain-db
 
-          echo -n "$BUILD_CERTIFICATE_BASE64" | base64 --decode -o "$CERTIFICATE_PATH"
-          echo -n "$BUILD_PROVISION_PROFILE_BASE64" | base64 --decode -o "$PP_PATH"
+          printf "%s" "$BUILD_CERTIFICATE_BASE64" | tr -d '[:space:]' | base64 --decode > "$CERTIFICATE_PATH"
+          printf "%s" "$BUILD_PROVISION_PROFILE_BASE64" | tr -d '[:space:]' | base64 --decode > "$PP_PATH"
 
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
@@ -98,11 +128,13 @@ jobs:
           security list-keychain -d user -s "$KEYCHAIN_PATH"
 
           mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
-          cp "$PP_PATH" ~/Library/MobileDevice/Provisioning\ Profiles/stillpoint.mobileprovision
+          PROFILE_XML=$(security cms -D -i "$PP_PATH")
+          PROFILE_UUID=$(/usr/libexec/PlistBuddy -c 'Print :UUID' /dev/stdin <<< "$PROFILE_XML")
+          PROFILE_NAME=$(/usr/libexec/PlistBuddy -c 'Print :Name' /dev/stdin <<< "$PROFILE_XML")
+          TEAM_ID=$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' /dev/stdin <<< "$PROFILE_XML")
 
-          PROFILE_UUID=$(/usr/libexec/PlistBuddy -c 'Print :UUID' /dev/stdin <<< "$(security cms -D -i "$PP_PATH")")
-          PROFILE_NAME=$(/usr/libexec/PlistBuddy -c 'Print :Name' /dev/stdin <<< "$(security cms -D -i "$PP_PATH")")
-          TEAM_ID=$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' /dev/stdin <<< "$(security cms -D -i "$PP_PATH")")
+          cp "$PP_PATH" ~/Library/MobileDevice/Provisioning\ Profiles/"${PROFILE_UUID}.mobileprovision"
+
           echo "PROFILE_UUID=$PROFILE_UUID" >> "$GITHUB_ENV"
           echo "PROFILE_NAME=$PROFILE_NAME" >> "$GITHUB_ENV"
           echo "TEAM_ID=$TEAM_ID" >> "$GITHUB_ENV"
@@ -134,30 +166,38 @@ jobs:
             DEVELOPMENT_TEAM="$TEAM_ID" \
             PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME"
 
+      - name: Verify archived App Store bundle
+        working-directory: ios
+        run: |
+          APP_PATH="build/Stillpoint.xcarchive/Products/Applications/Stillpoint.app"
+          test -f "$APP_PATH/PrivacyInfo.xcprivacy"
+          test -f "$APP_PATH/Assets.car"
+          test -f "$APP_PATH/WebApp/index.html"
+          test -f "$APP_PATH/WebApp/art/ship_vesper.png"
+          test -f "$APP_PATH/WebApp/art/tile_proving.jpg"
+          SERVICES=$(/usr/libexec/PlistBuddy -c 'Print :STILLPOINTAppStoreServices' "$APP_PATH/Info.plist")
+          GAD_ID=$(/usr/libexec/PlistBuddy -c 'Print :GADApplicationIdentifier' "$APP_PATH/Info.plist")
+          test "$SERVICES" = "YES"
+          [[ "$GAD_ID" == ca-app-pub-* ]]
+          echo "Verified App Store bundle: STILLPOINTAppStoreServices=$SERVICES, WebApp art count=$(ls -1 "$APP_PATH/WebApp/art" | wc -l)"
+
       - name: Export App Store IPA
         working-directory: ios
         run: |
-          cat > build/ExportOptions.plist <<EOF
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>method</key>
-            <string>app-store-connect</string>
-            <key>signingStyle</key>
-            <string>manual</string>
-            <key>teamID</key>
-            <string>${TEAM_ID}</string>
-            <key>provisioningProfiles</key>
-            <dict>
-              <key>com.pearsiono.stillpoint</key>
-              <string>${PROFILE_NAME}</string>
-            </dict>
-            <key>uploadSymbols</key>
-            <true/>
-          </dict>
-          </plist>
-          EOF
+          python3 - <<'PY'
+          import os, plistlib
+          opts = {
+              "method": "app-store-connect",
+              "signingStyle": "manual",
+              "teamID": os.environ["TEAM_ID"],
+              "provisioningProfiles": {
+                  "com.pearsiono.stillpoint": os.environ["PROFILE_NAME"],
+              },
+              "uploadSymbols": True,
+          }
+          with open("build/ExportOptions.plist", "wb") as f:
+              plistlib.dump(opts, f)
+          PY
 
           xcodebuild -exportArchive \
             -archivePath build/Stillpoint.xcarchive \
@@ -172,7 +212,8 @@ jobs:
           ASC_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
         run: |
           mkdir -p ~/.appstoreconnect/private_keys
-          printf "%s" "$ASC_PRIVATE_KEY" > ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
+          printf "%s\n" "$ASC_PRIVATE_KEY" | tr -d '\r' > ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
+          chmod 600 ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
           xcrun altool --upload-app \
             -f ios/build/export/Stillpoint.ipa \
             -t ios \

@@ -5,4 +5,5 @@ ios/Stillpoint.xcodeproj/
 ios/build/
 ios/Stillpoint/WebApp/
 *.ipa
+signing_local/
 .vscode/

@@ -277,11 +277,13 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
         guard appStoreServicesEnabled, presentedViewController == nil else { return }
         Task { @MainActor [weak self] in
             guard let self = self else { return }
+            self.notifyLifecycle("resign")
             do {
                 try await ConsentForm.presentPrivacyOptionsForm(from: self)
             } catch {
                 // Ignore if form unavailable
             }
+            self.notifyLifecycle("active")
             self.notifyPrivacyOptionsRequired(
                 ConsentInformation.shared.privacyOptionsRequirementStatus == .required
             )

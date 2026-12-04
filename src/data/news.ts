@@ -15,34 +15,32 @@ const LIVE_NEWS_URL = 'https://pearsiono.github.io/stillpoint/news.json';
 export const BUNDLED_NEWS: NewsEntry[] = [
   {
     id: 'welcome_1_0_0',
-    date: '2026-11-29',
+    date: '2026-12-04',
     kind: 'announcement',
     title: 'Welcome to STILLPOINT 1.0',
     summary:
-      'STILLPOINT is live on iPhone — a free, offline-ready one-thumb bullet-hell roguelike with zero forced ads.',
+      'STILLPOINT is live on iPhone — a free, offline-ready one-thumb bullet-hell roguelike with zero forced ads and zero in-app purchases.',
     bullets: [
-      'Lift your thumb to trigger Stillpoint slow-motion, graze enemy fire to recharge Focus, and watch your gauge so you do not trigger Reactor Stall.',
-      'Combine any of 12 Ships, 16 Weapons (with Lv5 Evolutions), 9 Cores, and Pick-10 Loadout modules freely in the Hangar.',
-      'Battle across 4 Sectors, stack Modifiers for bonus Shards, and customize your fleet with rolled Coatings, Trails, and Auras in the Armory.',
-      'Compete on Game Center leaderboards, sync progress privately via iCloud, and check Dispatch anytime for live patch notes.'
+      'Hold and drag to weave, graze enemy fire to recharge Focus, and lift your thumb to enter Stillpoint slow-motion without triggering Reactor Stall.',
+      'Build freely in the Hangar with 12 Ships, 16 evolving dual-state Weapons, 9 Cores, and 24 Pick-10 Loadout modules.',
+      'Intercept mid-run Supply Drop Pods to mount up to 2 Ship Equipment (AUX) utility systems — including twin-mounting the same system twice.',
+      'Fight across 5 Sectors with unique movement-driven arena mechanics and original synth soundtracks, then chase rare 1-in-N Coatings, Trails, and Auras in the Armory.'
     ]
   },
   {
     id: 'patch_1_0_0',
-    date: '2026-11-23',
+    date: '2026-12-04',
     kind: 'patch',
     version: '1.0.0',
     title: 'v1.0.0 Launch Release',
     summary:
-      'Full 1.0 release featuring tightened Stillpoint Focus economy with Reactor Stall risk, painted gritty industrial combat hardware and explosions, Direct Drag controls, and per-sector synth soundtracks.',
+      'Full 1.0 launch featuring 5 unique wasteland sectors, twin-mountable Ship Equipment drop pods, painted industrial combat art, and exact 1-in-N Armory drop odds.',
     bullets: [
-      'Free Hangar Buildcraft: pick any Ship, Starting Weapon (all 16 weapons), and Core independently in the Hangar.',
-      'Stillpoint & Reactor Stall: slower Focus recharge rewards smart slow-mo budgeting and aggressive bullet grazing, while draining Focus to 0% triggers a 2.4s Reactor Stall lockout.',
-      'Expanded Pick-10 Loadout with Emergency Vent, Thermal Siphon, and four 1-point modules (Cold-Start Chamber, Salvage Coil, Field Welder, Spare Requisition).',
-      'Full Combat Visual Overhaul: painted industrial sprites for every deployed turret, drone, sawblade, flail, mine, missile, mortar, kunai, scythe, and pickup, plus gritty tracer ordnance, multi-layered lasers, and 4-frame volumetric explosions.',
-      'Added Direct 1:1 Drag alongside Floating Stick, Pause Build Inspector with Evolution hints, and Run-End Damage Breakdown bars.',
-      'Composed 4 distinct synth soundtracks for Ash Flats, Sunken Metro, Slag Foundry, and The Monolith.',
-      'Added optional Armory Scanner Boost (+50% crate odds for 3 runs, max 2/day), iCloud save sync, and Game Center leaderboards.'
+      '5 Sectors with Distinct Mechanics & Soundtracks: Iron Runway (open tarmac), Ash Flats (Dust Squalls), Sunken Metro (destructible Subway Pillars & Third-Rail surges), Slag Foundry (cycling Smelter Grates), and The Monolith (Gravity & Chrono Rifts).',
+      'Ship Equipment (AUX) & Drop Pods: mount and upgrade CIWS Phalanx, Target Painter (focus-fire laser lock), ECM Jammer, Aegis Buckler, Holo-Decoy, or Welder Drone — or double down with Twin AUX hardpoints.',
+      'Free Hangar Buildcraft: pair any of 12 Ships, 16 Weapons (with Lv5 Catalyst Evolutions), 9 Cores, and 24 Pick-10 Loadout modules across 3 presets.',
+      'Armory Rarity & Odds: every Coating, Trail, and Aura shows its true 1-in-N rarity across wear floats, rare pattern seeds, and Striker rolls, alongside Salvage & Classified Keys and 5-to-1 Trade-Ups.',
+      'Controls & Quality of Life: Direct 1:1 Drag and Floating Stick support, Pause Build Inspector with Evolution hints, Run-End Damage Breakdown, iCloud save sync, Game Center leaderboards, and optional Armory Scanner Boost.'
     ]
   }
 ];
