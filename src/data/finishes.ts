@@ -25,10 +25,10 @@ export const RARITY_META: Record<
   CoatingRarity,
   { label: string; color: string; scrapValue: number; order: number }
 > = {
-  milspec: { label: 'Mil-Spec', color: '#5b82d6', scrapValue: 30, order: 0 },
-  restricted: { label: 'Restricted', color: '#9c6ae6', scrapValue: 70, order: 1 },
-  classified: { label: 'Classified', color: '#d64eb8', scrapValue: 140, order: 2 },
-  covert: { label: 'Covert', color: '#d9483b', scrapValue: 260, order: 3 },
+  milspec: { label: 'Standard', color: '#5b82d6', scrapValue: 30, order: 0 },
+  restricted: { label: 'Tactical', color: '#9c6ae6', scrapValue: 70, order: 1 },
+  classified: { label: 'Prototype', color: '#d64eb8', scrapValue: 140, order: 2 },
+  covert: { label: 'Apex', color: '#d9483b', scrapValue: 260, order: 3 },
   contraband: { label: 'Relic ★', color: '#e2a93b', scrapValue: 500, order: 4 }
 };
 
@@ -98,7 +98,7 @@ export const FINISHES: Record<FinishId, FinishDef> = {
   },
   tiger_rust: {
     id: 'tiger_rust',
-    name: 'Tiger Oxide',
+    name: 'Oxide Stripe',
     rarity: 'restricted',
     accent: '#e06d2b',
     minFloat: 0.0,
@@ -106,7 +106,7 @@ export const FINISHES: Record<FinishId, FinishDef> = {
   },
   damascus: {
     id: 'damascus',
-    name: 'Damascus',
+    name: 'Forged Steel',
     rarity: 'restricted',
     accent: '#b8c4cc',
     minFloat: 0.0,
@@ -130,7 +130,7 @@ export const FINISHES: Record<FinishId, FinishDef> = {
   },
   case_hardened: {
     id: 'case_hardened',
-    name: 'Case Hardened',
+    name: 'Heat-Tempered',
     rarity: 'classified',
     accent: '#4a98e8',
     minFloat: 0.0,
@@ -138,7 +138,7 @@ export const FINISHES: Record<FinishId, FinishDef> = {
   },
   crimson_web: {
     id: 'crimson_web',
-    name: 'Crimson Web',
+    name: 'Fracture Web',
     rarity: 'classified',
     accent: '#d6333a',
     minFloat: 0.06,
@@ -162,7 +162,7 @@ export const FINISHES: Record<FinishId, FinishDef> = {
   },
   fade: {
     id: 'fade',
-    name: 'Solar Fade',
+    name: 'Solar Gradient',
     rarity: 'covert',
     accent: '#e05fa8',
     minFloat: 0.0,
@@ -170,7 +170,7 @@ export const FINISHES: Record<FinishId, FinishDef> = {
   },
   doppler: {
     id: 'doppler',
-    name: 'Doppler',
+    name: 'Chroma Flux',
     rarity: 'covert',
     accent: '#6f5ce8',
     minFloat: 0.0,
@@ -178,7 +178,7 @@ export const FINISHES: Record<FinishId, FinishDef> = {
   },
   gamma_doppler: {
     id: 'gamma_doppler',
-    name: 'Gamma Doppler',
+    name: 'Isotope Flux',
     rarity: 'covert',
     accent: '#48e08e',
     minFloat: 0.0,
@@ -186,7 +186,7 @@ export const FINISHES: Record<FinishId, FinishDef> = {
   },
   marble_fade: {
     id: 'marble_fade',
-    name: 'Fire & Ice',
+    name: 'Tri-Arc Alloy',
     rarity: 'covert',
     accent: '#e0533c',
     minFloat: 0.0,
@@ -669,22 +669,22 @@ export function getEffectVisualParams(item: EffectItem): EffectVisualParams {
     primary = '#7f4ae8';
     secondary = '#291a45';
     core = '#d6b8ff';
-    phaseTag = 'Black Pearl';
+    phaseTag = 'Obsidian Shift';
   } else if (seed >= 945) {
     primary = '#2a78f0';
     secondary = '#6ec8ff';
     core = '#e8f7ff';
-    phaseTag = 'Sapphire Shift';
+    phaseTag = 'Cerulean Shift';
   } else if (seed >= 915) {
     primary = '#e0243d';
     secondary = '#ff7066';
     core = '#ffe8ec';
-    phaseTag = 'Ruby Shift';
+    phaseTag = 'Crimson Shift';
   } else if (seed >= 885) {
     primary = '#28c47a';
     secondary = '#7af0b2';
     core = '#e8fff3';
-    phaseTag = 'Emerald Shift';
+    phaseTag = 'Verdant Shift';
   } else if (seed >= 855) {
     primary = '#f0ba3c';
     secondary = '#ffe082';
@@ -694,8 +694,8 @@ export function getEffectVisualParams(item: EffectItem): EffectVisualParams {
     // Seed-driven deterministic palette variation (-42..+42 deg hue shift + secondary offset)
     const hueShift = (((seed * 73) % 85) - 42);
     const secShift = (((seed * 131) % 69) - 34);
-    const satScale = f > 0.45 ? 0.78 : f < 0.07 ? 1.15 : 1.0;
-    const lumScale = f > 0.5 ? 0.88 : f < 0.07 ? 1.08 : 1.0;
+    const satScale = f >= 0.65 ? 0.78 : f < 0.08 ? 1.15 : 1.0;
+    const lumScale = f >= 0.65 ? 0.88 : f < 0.08 ? 1.08 : 1.0;
     primary = shiftHexHue(meta.primary, hueShift, satScale, lumScale);
     secondary = shiftHexHue(meta.secondary, secShift, satScale, lumScale);
   }
@@ -704,10 +704,32 @@ export function getEffectVisualParams(item: EffectItem): EffectVisualParams {
   const symTable = [5, 6, 6, 8, 8, 10];
   const symmetry = seed % 29 === 0 ? 12 : symTable[seed % symTable.length];
   const twist = 0.78 + ((seed * 37) % 100) / 145;
-  const intensity = f < 0.07 ? 1.2 : f < 0.15 ? 1.08 : f < 0.38 ? 0.96 : 0.8;
-  const sputter = Math.max(0, Math.min(1, (f - 0.14) / 0.8));
+  const intensity = f < 0.08 ? 1.2 : f < 0.2 ? 1.08 : f < 0.42 ? 0.96 : 0.8;
+  const sputter = Math.max(0, Math.min(1, (f - 0.16) / 0.8));
 
   return { primary, secondary, core, symmetry, twist, intensity, sputter, overburn, phaseTag };
+}
+
+function getEffectPatternBucket(
+  slot: EffectSlot,
+  effectId: TrailId | ParryFxId,
+  seed: number
+): { bucket: string; tag?: string } {
+  if (seed >= 975) return { bucket: 'obsidian_shift', tag: 'Obsidian Shift' };
+  if (seed >= 945) return { bucket: 'cerulean_shift', tag: 'Cerulean Shift' };
+  if (seed >= 915) return { bucket: 'crimson_shift', tag: 'Crimson Shift' };
+  if (seed >= 885) return { bucket: 'verdant_shift', tag: 'Verdant Shift' };
+  if (seed >= 855) return { bucket: 'solar_shift', tag: 'Solar Shift' };
+  if (seed % 29 === 0) {
+    return { bucket: 'harmonic_29', tag: slot === 'aura' ? '12-Point Crown' : 'Triple Helix' };
+  }
+  if (effectId === 'prism_ribbon' && seed % 11 === 0) {
+    return { bucket: 'full_spectrum', tag: 'Full Spectrum' };
+  }
+  if (effectId === 'chrono_crown' || effectId === 'monolith_gold') {
+    return { bucket: 'standard', tag: 'Ancient Relic' };
+  }
+  return { bucket: 'standard' };
 }
 
 export function computeEffectSpecialTag(
@@ -716,17 +738,10 @@ export function computeEffectSpecialTag(
   seed: number,
   floatVal: number
 ): string | undefined {
-  if (floatVal >= 0.94) return 'Overburn';
-  if (floatVal <= 0.0099) return '0.00× pure';
-  if (seed >= 975) return 'Black Pearl';
-  if (seed >= 945) return 'Sapphire Shift';
-  if (seed >= 915) return 'Ruby Shift';
-  if (seed >= 885) return 'Emerald Shift';
-  if (seed >= 855) return 'Solar Shift';
-  if (seed % 29 === 0) return slot === 'aura' ? '12-Point Crown' : 'Triple Helix';
-  if (effectId === 'prism_ribbon' && seed % 11 === 0) return 'Full Spectrum';
-  if (effectId === 'chrono_crown' || effectId === 'monolith_gold') return 'Ancient Relic';
-  return undefined;
+  const floatTag = floatVal >= 0.94 ? 'Overburn' : floatVal <= 0.0099 ? '0.00× pure' : undefined;
+  const patTag = getEffectPatternBucket(slot, effectId, seed).tag;
+  if (floatTag && patTag) return `${floatTag} · ${patTag}`;
+  return floatTag ?? patTag;
 }
 
 export function createEffectItem(
@@ -786,7 +801,7 @@ export function createStarterAuraItem(): EffectItem {
 export function getEffectScrapValue(item: EffectItem): number {
   const rarity = getEffectMeta(item.slot, item.effectId).rarity;
   const base = RARITY_META[rarity].scrapValue;
-  const wearMult = item.floatVal < 0.07 ? 1.35 : item.floatVal < 0.15 ? 1.15 : 1.0;
+  const wearMult = item.floatVal < 0.08 ? 1.35 : item.floatVal < 0.2 ? 1.15 : 1.0;
   const strikerMult = item.striker ? 1.45 : 1.0;
   return Math.round(base * wearMult * strikerMult);
 }
@@ -817,12 +832,21 @@ export function forgeTradeUpEffect(inputs: EffectItem[]): EffectItem | null {
 
 // ---------- COATING WEAR / SPECIAL TAGS / CRATE ROLLS ----------
 
+export const WEAR_THRESHOLDS = {
+  lowSpecial: 0.0099,
+  pristineMax: 0.08,
+  calibratedMax: 0.2,
+  fieldRunMax: 0.42,
+  weatheredMax: 0.65,
+  highSpecial: 0.94
+} as const;
+
 export function getWearGrade(floatVal: number): { code: WearGrade; label: string; color: string } {
-  if (floatVal < 0.07) return { code: 'FN', label: 'Factory New', color: '#5cd68d' };
-  if (floatVal < 0.15) return { code: 'MW', label: 'Minimal Wear', color: '#8fd660' };
-  if (floatVal < 0.38) return { code: 'FT', label: 'Field-Tested', color: '#e2b24a' };
-  if (floatVal < 0.45) return { code: 'WW', label: 'Well-Worn', color: '#e07a38' };
-  return { code: 'BS', label: 'Battle-Scarred', color: '#c94942' };
+  if (floatVal < WEAR_THRESHOLDS.pristineMax) return { code: 'PR', label: 'Pristine', color: '#5cd68d' };
+  if (floatVal < WEAR_THRESHOLDS.calibratedMax) return { code: 'CL', label: 'Calibrated', color: '#8fd660' };
+  if (floatVal < WEAR_THRESHOLDS.fieldRunMax) return { code: 'FR', label: 'Field-Run', color: '#e2b24a' };
+  if (floatVal < WEAR_THRESHOLDS.weatheredMax) return { code: 'WT', label: 'Weathered', color: '#e07a38' };
+  return { code: 'SC', label: 'Scorched', color: '#c94942' };
 }
 
 export function getDopplerVariant(seed: number): {
@@ -832,19 +856,19 @@ export function getDopplerVariant(seed: number): {
   highlight: string;
 } {
   if (seed >= 975) {
-    return { tag: 'Black Pearl', primary: '#1e162e', secondary: '#59337d', highlight: '#a475d9' };
+    return { tag: 'Obsidian Rift', primary: '#1e162e', secondary: '#59337d', highlight: '#a475d9' };
   }
   if (seed >= 940) {
-    return { tag: 'Sapphire', primary: '#13328a', secondary: '#2466e0', highlight: '#78baff' };
+    return { tag: 'Cerulean Core', primary: '#13328a', secondary: '#2466e0', highlight: '#78baff' };
   }
   if (seed >= 905) {
-    return { tag: 'Ruby', primary: '#6e0d1c', secondary: '#cf1f39', highlight: '#ff7082' };
+    return { tag: 'Solaris Core', primary: '#6e0d1c', secondary: '#cf1f39', highlight: '#ff7082' };
   }
   const phase = (seed % 4) + 1;
-  if (phase === 1) return { tag: 'Phase 1', primary: '#1e162b', secondary: '#7d2252', highlight: '#cc4178' };
-  if (phase === 2) return { tag: 'Phase 2', primary: '#3d1536', secondary: '#b82c78', highlight: '#f27ac0' };
-  if (phase === 3) return { tag: 'Phase 3', primary: '#13242b', secondary: '#236675', highlight: '#52b89a' };
-  return { tag: 'Phase 4', primary: '#122245', secondary: '#285db5', highlight: '#6ba8f2' };
+  if (phase === 1) return { tag: 'Flux I', primary: '#1e162b', secondary: '#7d2252', highlight: '#cc4178' };
+  if (phase === 2) return { tag: 'Flux II', primary: '#3d1536', secondary: '#b82c78', highlight: '#f27ac0' };
+  if (phase === 3) return { tag: 'Flux III', primary: '#13242b', secondary: '#236675', highlight: '#52b89a' };
+  return { tag: 'Flux IV', primary: '#122245', secondary: '#285db5', highlight: '#6ba8f2' };
 }
 
 export function getGammaDopplerVariant(seed: number): {
@@ -854,61 +878,80 @@ export function getGammaDopplerVariant(seed: number): {
   highlight: string;
 } {
   if (seed >= 930) {
-    return { tag: 'Emerald Gem', primary: '#0c522d', secondary: '#1fc46b', highlight: '#8affbd' };
+    return { tag: 'Verdant Core', primary: '#0c522d', secondary: '#1fc46b', highlight: '#8affbd' };
   }
   const phase = (seed % 4) + 1;
-  if (phase === 1) return { tag: 'Gamma P1', primary: '#0f2424', secondary: '#1c786e', highlight: '#52e0c4' };
-  if (phase === 2) return { tag: 'Gamma P2', primary: '#133022', secondary: '#26a866', highlight: '#84f2a8' };
-  if (phase === 3) return { tag: 'Gamma P3', primary: '#10242e', secondary: '#1e829c', highlight: '#6ef0e8' };
-  return { tag: 'Gamma P4', primary: '#182b18', secondary: '#5aa828', highlight: '#c6f26b' };
+  if (phase === 1) return { tag: 'Isotope I', primary: '#0f2424', secondary: '#1c786e', highlight: '#52e0c4' };
+  if (phase === 2) return { tag: 'Isotope II', primary: '#133022', secondary: '#26a866', highlight: '#84f2a8' };
+  if (phase === 3) return { tag: 'Isotope III', primary: '#10242e', secondary: '#1e829c', highlight: '#6ef0e8' };
+  return { tag: 'Isotope IV', primary: '#182b18', secondary: '#5aa828', highlight: '#c6f26b' };
 }
 
-export function computeSpecialTag(finishId: FinishId, seed: number, floatVal: number): string | undefined {
-  if (floatVal >= 0.94) return 'Blacksteel';
-  if (floatVal <= 0.0099) return '0.00× low float';
-
+function getCoatingPatternBucket(
+  finishId: FinishId,
+  seed: number
+): { bucket: string; tag?: string } {
   if (finishId === 'case_hardened') {
     const bluePct = getCaseHardenedBluePct(seed);
-    if (bluePct >= 72) return `Blue Gem ${bluePct}%`;
-    if (bluePct <= 18) return `Gold Gem ${100 - bluePct}%`;
-    return `${bluePct}% Blue`;
+    if (bluePct >= 72) return { bucket: 'cobalt_core', tag: `Cobalt Core ${bluePct}%` };
+    if (bluePct <= 18) return { bucket: 'gilded_core', tag: `Gilded Core ${100 - bluePct}%` };
+    return { bucket: 'standard', tag: `${bluePct}% Cobalt` };
   }
   if (finishId === 'fade') {
     const fadePct = 80 + Math.round(((seed * 37) % 101) * 0.2);
-    return fadePct >= 97 ? `${fadePct}% Full Fade` : `${fadePct}% Fade`;
+    if (fadePct >= 97) return { bucket: 'full_gradient', tag: `${fadePct}% Peak Gradient` };
+    return { bucket: 'standard', tag: `${fadePct}% Gradient` };
   }
   if (finishId === 'doppler') {
-    return getDopplerVariant(seed).tag;
+    const dv = getDopplerVariant(seed);
+    if (seed >= 975) return { bucket: 'obsidian_rift', tag: dv.tag };
+    if (seed >= 940) return { bucket: 'cerulean_core', tag: dv.tag };
+    if (seed >= 905) return { bucket: 'solaris_core', tag: dv.tag };
+    return { bucket: 'standard', tag: dv.tag };
   }
   if (finishId === 'gamma_doppler') {
-    return getGammaDopplerVariant(seed).tag;
+    const gv = getGammaDopplerVariant(seed);
+    if (seed >= 930) return { bucket: 'verdant_core', tag: gv.tag };
+    return { bucket: 'standard', tag: gv.tag };
   }
   if (finishId === 'crimson_web') {
     const centerCheck = seed % 17;
-    if (centerCheck === 0) return 'Triple Web';
-    if (centerCheck <= 3) return 'Center Web';
-    return undefined;
+    if (centerCheck === 0) return { bucket: 'triple_node', tag: 'Triple Node' };
+    if (centerCheck <= 3) return { bucket: 'core_node', tag: 'Core Node' };
+    return { bucket: 'standard' };
   }
   if (finishId === 'blood_marble') {
-    if (seed % 19 === 0) return 'Core Rift';
-    return undefined;
+    if (seed % 19 === 0) return { bucket: 'core_rift', tag: 'Core Rift' };
+    return { bucket: 'standard' };
   }
   if (finishId === 'pearl_mother') {
-    if (seed % 15 === 0) return 'Iridescent Pearl';
-    return undefined;
+    if (seed % 15 === 0) return { bucket: 'iridescent', tag: 'Iridescent Nacre' };
+    return { bucket: 'standard' };
   }
   if (finishId === 'marble_fade') {
-    if (seed % 23 === 0) return 'True Fire & Ice';
-    if (seed % 9 === 0) return 'Max Red Tip';
-    return undefined;
+    if (seed % 23 === 0) return { bucket: 'dual_thermal', tag: 'Dual Thermal' };
+    if (seed % 9 === 0) return { bucket: 'crimson_crest', tag: 'Crimson Crest' };
+    return { bucket: 'standard' };
   }
   if (finishId === 'aurelia_gold') {
-    return 'Ancient Alloy';
+    return { bucket: 'standard', tag: 'Ancient Alloy' };
   }
   if (finishId === 'void_starlight') {
-    return 'Celestial Relic';
+    return { bucket: 'standard', tag: 'Celestial Relic' };
   }
-  return undefined;
+  return { bucket: 'standard' };
+}
+
+export function computeSpecialTag(finishId: FinishId, seed: number, floatVal: number): string | undefined {
+  const floatTag =
+    floatVal >= WEAR_THRESHOLDS.highSpecial
+      ? 'Blacksteel'
+      : floatVal <= WEAR_THRESHOLDS.lowSpecial
+        ? '0.00× low float'
+        : undefined;
+  const patTag = getCoatingPatternBucket(finishId, seed).tag;
+  if (floatTag && patTag) return `${floatTag} · ${patTag}`;
+  return floatTag ?? patTag;
 }
 
 export function getCaseHardenedBluePct(seed: number): number {
@@ -1030,7 +1073,7 @@ export function createStarterCoating(): CoatingItem {
 
 export function getCoatingScrapValue(item: CoatingItem): number {
   const base = RARITY_META[FINISHES[item.finishId].rarity].scrapValue;
-  const wearMult = item.floatVal < 0.07 ? 1.35 : item.floatVal < 0.15 ? 1.15 : 1.0;
+  const wearMult = item.floatVal < WEAR_THRESHOLDS.pristineMax ? 1.35 : item.floatVal < WEAR_THRESHOLDS.calibratedMax ? 1.15 : 1.0;
   const strikerMult = item.striker ? 1.45 : 1.0;
   return Math.round(base * wearMult * strikerMult);
 }
@@ -1049,24 +1092,32 @@ const COATING_KIND_PROB = 0.58;
 const EFFECT_KIND_PROB = 0.42;
 const STRIKER_BASELINE_PROB = 0.1;
 
-// Exact precomputed seed-table fractions across seeds 0..999
-let _chBlueGemProb = 0;
-let _chGoldGemProb = 0;
-let _fadeFullProb = 0;
-{
-  let blue = 0;
-  let gold = 0;
-  let fullFade = 0;
+// Precompute exact disjoint seed-bucket probabilities across 0..999 directly from the tag classifiers
+// so displayed "1 in N" odds match true Monte Carlo roll frequencies with zero hardcoded drift.
+const COATING_BUCKET_PROBS = new Map<string, number>();
+for (const fid of ALL_ROLLABLE_FINISHES) {
+  const counts = new Map<string, number>();
   for (let s = 0; s < 1000; s++) {
-    const bp = getCaseHardenedBluePct(s);
-    if (bp >= 72) blue++;
-    else if (bp <= 18) gold++;
-    const fp = 80 + Math.round(((s * 37) % 101) * 0.2);
-    if (fp >= 97) fullFade++;
+    const b = getCoatingPatternBucket(fid, s).bucket;
+    counts.set(b, (counts.get(b) ?? 0) + 1);
   }
-  _chBlueGemProb = blue / 1000;
-  _chGoldGemProb = gold / 1000;
-  _fadeFullProb = fullFade / 1000;
+  for (const [b, cnt] of counts.entries()) {
+    COATING_BUCKET_PROBS.set(`${fid}:${b}`, cnt / 1000);
+  }
+}
+
+const EFFECT_BUCKET_PROBS = new Map<string, number>();
+for (const rarity of Object.keys(ROLLABLE_EFFECTS_BY_RARITY) as CoatingRarity[]) {
+  for (const entry of ROLLABLE_EFFECTS_BY_RARITY[rarity]) {
+    const counts = new Map<string, number>();
+    for (let s = 0; s < 1000; s++) {
+      const b = getEffectPatternBucket(entry.slot, entry.effectId, s).bucket;
+      counts.set(b, (counts.get(b) ?? 0) + 1);
+    }
+    for (const [b, cnt] of counts.entries()) {
+      EFFECT_BUCKET_PROBS.set(`${entry.slot}:${entry.effectId}:${b}`, cnt / 1000);
+    }
+  }
 }
 
 function wearCdf(val: number, minF: number, maxF: number): number {
@@ -1076,32 +1127,37 @@ function wearCdf(val: number, minF: number, maxF: number): number {
   return Math.pow(u, 0.8);
 }
 
-function computeWearProbability(floatVal: number, minF: number, maxF: number): number {
-  if (floatVal <= 0.0099 && minF <= 0.0099) {
-    return Math.max(0.0004, wearCdf(0.0099, minF, maxF));
-  }
-  if (floatVal >= 0.94 && maxF >= 0.94) {
-    return Math.max(0.0004, 1 - wearCdf(0.94, minF, maxF));
-  }
-  let gLo = 0.45;
-  let gHi = 1.0;
-  if (floatVal < 0.07) {
+/** Exact probability of landing in the item's disjoint wear band (excluding separately tagged 0.00x / 0.94+ extremes). */
+export function computeWearProbability(floatVal: number, minF: number, maxF: number): number {
+  const { lowSpecial, pristineMax, calibratedMax, fieldRunMax, weatheredMax, highSpecial } = WEAR_THRESHOLDS;
+  let gLo: number;
+  let gHi: number;
+  if (floatVal <= lowSpecial) {
     gLo = 0;
-    gHi = 0.07;
-  } else if (floatVal < 0.15) {
-    gLo = 0.07;
-    gHi = 0.15;
-  } else if (floatVal < 0.38) {
-    gLo = 0.15;
-    gHi = 0.38;
-  } else if (floatVal < 0.45) {
-    gLo = 0.38;
-    gHi = 0.45;
+    gHi = lowSpecial;
+  } else if (floatVal >= highSpecial) {
+    gLo = highSpecial;
+    gHi = 1.0;
+  } else if (floatVal < pristineMax) {
+    gLo = lowSpecial;
+    gHi = pristineMax;
+  } else if (floatVal < calibratedMax) {
+    gLo = pristineMax;
+    gHi = calibratedMax;
+  } else if (floatVal < fieldRunMax) {
+    gLo = calibratedMax;
+    gHi = fieldRunMax;
+  } else if (floatVal < weatheredMax) {
+    gLo = fieldRunMax;
+    gHi = weatheredMax;
+  } else {
+    gLo = weatheredMax;
+    gHi = highSpecial;
   }
   const lo = Math.max(minF, gLo);
   const hi = Math.min(maxF, gHi);
   if (hi <= lo) return 1;
-  return Math.max(0.002, wearCdf(hi, minF, maxF) - wearCdf(lo, minF, maxF));
+  return Math.max(1e-6, wearCdf(hi, minF, maxF) - wearCdf(lo, minF, maxF));
 }
 
 export function computeCoatingOdds(item: CoatingItem): number {
@@ -1113,36 +1169,10 @@ export function computeCoatingOdds(item: CoatingItem): number {
   const poolLen = Math.max(1, ROLLABLE_FINISHES_BY_RARITY[def.rarity].length);
   const poolProb = 1 / poolLen;
   const wearProb = computeWearProbability(item.floatVal, def.minFloat, def.maxFloat);
+  const bucket = getCoatingPatternBucket(item.finishId, item.seed).bucket;
+  const patternProb = COATING_BUCKET_PROBS.get(`${item.finishId}:${bucket}`) ?? 1;
+  const strikerProb = item.striker ? STRIKER_BASELINE_PROB : 1 - STRIKER_BASELINE_PROB;
 
-  let patternProb = 1;
-  const s = item.seed;
-  if (item.finishId === 'case_hardened') {
-    const bp = getCaseHardenedBluePct(s);
-    if (bp >= 72) patternProb = _chBlueGemProb;
-    else if (bp <= 18) patternProb = _chGoldGemProb;
-  } else if (item.finishId === 'fade') {
-    const fp = 80 + Math.round(((s * 37) % 101) * 0.2);
-    if (fp >= 97) patternProb = _fadeFullProb;
-  } else if (item.finishId === 'doppler') {
-    if (s >= 975) patternProb = 25 / 1000;
-    else if (s >= 940) patternProb = 35 / 1000;
-    else if (s >= 905) patternProb = 35 / 1000;
-  } else if (item.finishId === 'gamma_doppler') {
-    if (s >= 930) patternProb = 70 / 1000;
-  } else if (item.finishId === 'crimson_web') {
-    const m = s % 17;
-    if (m === 0) patternProb = 59 / 1000;
-    else if (m <= 3) patternProb = 177 / 1000;
-  } else if (item.finishId === 'blood_marble') {
-    if (s % 19 === 0) patternProb = 53 / 1000;
-  } else if (item.finishId === 'pearl_mother') {
-    if (s % 15 === 0) patternProb = 67 / 1000;
-  } else if (item.finishId === 'marble_fade') {
-    if (s % 23 === 0) patternProb = 44 / 1000;
-    else if (s % 9 === 0) patternProb = 112 / 1000;
-  }
-
-  const strikerProb = item.striker ? STRIKER_BASELINE_PROB : 1;
   const p = rarityProb * COATING_KIND_PROB * poolProb * wearProb * patternProb * strikerProb;
   return Math.max(2, Math.round(1 / Math.max(1e-9, p)));
 }
@@ -1154,20 +1184,10 @@ export function computeEffectOdds(item: EffectItem): number {
   const poolLen = Math.max(1, ROLLABLE_EFFECTS_BY_RARITY[meta.rarity].length);
   const poolProb = 1 / poolLen;
   const wearProb = computeWearProbability(item.floatVal, meta.minFloat, meta.maxFloat);
+  const bucket = getEffectPatternBucket(item.slot, item.effectId, item.seed).bucket;
+  const patternProb = EFFECT_BUCKET_PROBS.get(`${item.slot}:${item.effectId}:${bucket}`) ?? 1;
+  const strikerProb = item.striker ? STRIKER_BASELINE_PROB : 1 - STRIKER_BASELINE_PROB;
 
-  let patternProb = 1;
-  const s = item.seed;
-  if (s >= 975) {
-    patternProb = 25 / 1000;
-  } else if (s >= 855) {
-    patternProb = 30 / 1000;
-  } else if (s % 29 === 0) {
-    patternProb = 30 / 1000;
-  } else if (item.effectId === 'prism_ribbon' && s % 11 === 0) {
-    patternProb = 78 / 1000;
-  }
-
-  const strikerProb = item.striker ? STRIKER_BASELINE_PROB : 1;
   const p = rarityProb * EFFECT_KIND_PROB * poolProb * wearProb * patternProb * strikerProb;
   return Math.max(2, Math.round(1 / Math.max(1e-9, p)));
 }

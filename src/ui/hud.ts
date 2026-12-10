@@ -246,7 +246,8 @@ export function renderUpgradeDraftHtml(
   level: number,
   rerolls: number,
   draftKind: DraftKind,
-  slots?: DraftSlotContext
+  slots?: DraftSlotContext,
+  canReroll = true
 ): string {
   const isBossChest = draftKind === 'chest';
   const isDropPod = draftKind === 'pod';
@@ -430,7 +431,7 @@ export function renderUpgradeDraftHtml(
         ${slotsBarHtml}
         ${cards}
         ${
-          rerolls > 0
+          rerolls > 0 && canReroll
             ? `<button class="ghost-btn" id="btn-reroll">${svgIcon('reroll', 14)} <span>Reroll (${rerolls})</span></button>`
             : ''
         }

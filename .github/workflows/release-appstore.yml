@@ -18,10 +18,30 @@ on:
 
 jobs:
   release-appstore:
-    runs-on: macos-15
+    # App Store Connect only accepts builds made with Xcode 26 or later (required since 2026-04-28),
+    # so this job runs on the macOS 26 image, whose default Xcode is a 26.x release.
+    runs-on: macos-26
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Validate marketing version format
+        env:
+          MARKETING_VERSION: ${{ inputs.marketing_version }}
+        run: |
+          if [[ ! "$MARKETING_VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            echo "::error::Invalid marketing_version '$MARKETING_VERSION'. Expected semantic version like 1.0.0."
+            exit 1
+          fi
+
+      - name: Check Xcode version meets App Store Connect minimum
+        run: |
+          xcodebuild -version
+          XCODE_MAJOR=$(xcodebuild -version | awk '/^Xcode/ { split($2, v, "."); print v[1] }')
+          if [ -z "$XCODE_MAJOR" ] || [ "$XCODE_MAJOR" -lt 26 ]; then
+            echo "::error::Xcode $XCODE_MAJOR is too old: App Store Connect requires builds made with Xcode 26 or later."
+            exit 1
+          fi
 
       - name: Validate required signing & App Store secrets
         env:
@@ -93,9 +113,10 @@ jobs:
           node-version: '22'
           cache: 'npm'
 
-      - name: Build web bundle & copy into iOS target
+      - name: Test, build web bundle & copy into iOS target
         run: |
           npm ci
+          npm test
           npm run build
           rm -rf ios/Stillpoint/WebApp
           cp -R dist ios/Stillpoint/WebApp
@@ -144,6 +165,7 @@ jobs:
         env:
           ADMOB_IOS_APP_ID: ${{ secrets.ADMOB_IOS_APP_ID }}
           ADMOB_REWARDED_UNIT_ID: ${{ secrets.ADMOB_REWARDED_UNIT_ID }}
+          MARKETING_VERSION: ${{ inputs.marketing_version }}
         run: |
           APP_ID="${ADMOB_IOS_APP_ID:-ca-app-pub-3940256099942544~1458002511}"
           UNIT_ID="${ADMOB_REWARDED_UNIT_ID:-ca-app-pub-3940256099942544/1712485313}"
@@ -153,8 +175,8 @@ jobs:
             -configuration Release \
             -sdk iphoneos \
             -archivePath build/Stillpoint.xcarchive \
-            MARKETING_VERSION="${{ inputs.marketing_version }}" \
-            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            MARKETING_VERSION="$MARKETING_VERSION" \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}.${{ github.run_attempt }}" \
             STILLPOINT_APP_STORE_SERVICES=YES \
             ADMOB_APP_ID="$APP_ID" \
             ADMOB_REWARDED_UNIT_ID="$UNIT_ID" \

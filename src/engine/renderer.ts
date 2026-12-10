@@ -94,17 +94,70 @@ const TILE_SIZE = 512;
 const RUIN_CELL = 440;
 const RUIN_KEYS: RuinPropKey[] = ['slab', 'girder', 'gear', 'pillar', 'hazard_plate'];
 
+/** iOS 15-safe rounded rectangle path (WebKit < 16 lacks CanvasRenderingContext2D.roundRect). */
+function traceRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+): void {
+  const rad = Math.max(0, Math.min(r, w * 0.5, h * 0.5));
+  ctx.moveTo(x + rad, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rad);
+  ctx.arcTo(x + w, y + h, x, y + h, rad);
+  ctx.arcTo(x, y + h, x, y, rad);
+  ctx.arcTo(x, y, x + w, y, rad);
+  ctx.closePath();
+}
+
 export class WastelandRenderer {
   private ctx: CanvasRenderingContext2D;
   private width = 390;
   private height = 844;
   private dpr = 1;
   private worldScale = 1;
+  private safeInsets = { top: 0, right: 0, bottom: 0, left: 0 };
+  private safeProbeEl: HTMLDivElement | null = null;
   private vignetteCache: { key: string; grad: CanvasGradient } | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext('2d', { alpha: false })!;
     sprites.init();
+    this.refreshSafeInsets();
+  }
+
+  private refreshSafeInsets(): void {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    const nativeInsets = window.__STILLPOINT_SAFE_INSETS__;
+    if (nativeInsets) {
+      this.safeInsets = {
+        top: Math.max(0, nativeInsets.top || 0),
+        right: Math.max(0, nativeInsets.right || 0),
+        bottom: Math.max(0, nativeInsets.bottom || 0),
+        left: Math.max(0, nativeInsets.left || 0)
+      };
+      return;
+    }
+    if (!this.safeProbeEl && document.body) {
+      const probe = document.createElement('div');
+      probe.style.cssText =
+        'position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;' +
+        'padding-top:env(safe-area-inset-top,0px);padding-right:env(safe-area-inset-right,0px);' +
+        'padding-bottom:env(safe-area-inset-bottom,0px);padding-left:env(safe-area-inset-left,0px);';
+      document.body.appendChild(probe);
+      this.safeProbeEl = probe;
+    }
+    if (this.safeProbeEl) {
+      const cs = window.getComputedStyle(this.safeProbeEl);
+      this.safeInsets = {
+        top: parseFloat(cs.paddingTop) || 0,
+        right: parseFloat(cs.paddingRight) || 0,
+        bottom: parseFloat(cs.paddingBottom) || 0,
+        left: parseFloat(cs.paddingLeft) || 0
+      };
+    }
   }
 
   resize(cssWidth: number, cssHeight: number, dpr: number): void {
@@ -114,6 +167,7 @@ export class WastelandRenderer {
     const scaleW = cssWidth / 390;
     const scaleH = cssHeight / 760;
     this.worldScale = Math.max(0.86, Math.min(1.42, Math.min(scaleW, scaleH)));
+    this.refreshSafeInsets();
   }
 
   getWorldScale(): number {
@@ -767,7 +821,8 @@ export class WastelandRenderer {
 
     ctx.save();
     ctx.globalAlpha = alpha;
-    const py = Math.min(h - 148, 114);
+    // Sit cleanly below iPhone notch + top HUD loadout rack
+    const py = Math.min(h - 148 - this.safeInsets.bottom, 134 + this.safeInsets.top);
     ctx.font = '800 10.5px ui-monospace, SFMono-Regular, Menlo, monospace';
     const tw = ctx.measureText(label).width;
     const bw = tw + 20;
@@ -776,7 +831,7 @@ export class WastelandRenderer {
     ctx.strokeStyle = state.player.inStillpoint ? 'rgba(69, 232, 216, 0.7)' : 'rgba(226, 178, 96, 0.72)';
     ctx.lineWidth = 1.2;
     ctx.beginPath();
-    ctx.roundRect(bx, py, bw, 22, 6);
+    traceRoundedRect(ctx, bx, py, bw, 22, 6);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = state.player.inStillpoint ? '#82f5ea' : '#f0cf8c';
@@ -1698,10 +1753,10 @@ export class WastelandRenderer {
       ctx.restore();
     }
 
-    // 6. Rendered Hover-Rig Sprite (with baked CS:GO pattern & float wear!) + Rolled Thruster Plume!
+    // 6. Rendered Hover-Rig Sprite (with baked hull pattern & float wear!) + Rolled Thruster Plume!
     ctx.save();
     ctx.rotate(rot);
-    const invulnBlink = player.invulnTimer > 0 && Math.floor(realTime * 22) % 2 === 0;
+    const invulnBlink = (player.invulnTimer > 0 || player.hitInvulnTimer > 0) && Math.floor(realTime * 22) % 2 === 0;
     ctx.globalAlpha = invulnBlink ? 0.35 : 1 - blend * 0.42;
 
     if (Math.hypot(player.vx, player.vy) > 20 && !player.inStillpoint) {
@@ -2022,7 +2077,9 @@ export class WastelandRenderer {
         continue;
       }
 
-      const art = sprites.getEnemyArt(e.kind);
+      const art = e.isElite
+        ? sprites.getEliteEnemyArt(e.kind, e.elitePattern ?? 0) ?? sprites.getEnemyArt(e.kind)
+        : sprites.getEnemyArt(e.kind);
       const shadow = sprites.getEnemyShadow(e.kind);
       const scaleRecoil = 1 + e.hitFlash * 0.14;
       const drawSize = e.radius * 2.85 * scaleRecoil;
@@ -2039,6 +2096,19 @@ export class WastelandRenderer {
 
       ctx.save();
       ctx.translate(e.x, e.y);
+
+      if (e.isElite) {
+        const pulse = 0.3 + 0.09 * Math.sin(realTime * 5.2 + e.id);
+        ctx.globalAlpha = pulse;
+        ctx.drawImage(
+          sprites.get('glow_gold'),
+          -e.radius * 1.95,
+          -e.radius * 1.95,
+          e.radius * 3.9,
+          e.radius * 3.9
+        );
+        ctx.globalAlpha = 1;
+      }
 
       if (art) {
         ctx.save();
@@ -2118,20 +2188,66 @@ export class WastelandRenderer {
         ctx.setLineDash([]);
       }
 
-      if (e.isElite || e.kind === 'hauler') {
-        if (e.isElite) {
-          ctx.strokeStyle = '#e5b34c';
-          ctx.lineWidth = 1.6;
+      if (e.isElite) {
+        // Rotating 4-bracket commander target lock (distinct from flat status rings)
+        const lockR = e.radius + 7.5;
+        const spin = realTime * 0.85 + e.id * 0.7;
+        ctx.save();
+        ctx.rotate(spin);
+        ctx.strokeStyle = e.elitePattern === 1 ? '#ff7b47' : '#f2be4a';
+        ctx.lineWidth = 2.0;
+        for (let k = 0; k < 4; k++) {
+          const a0 = k * (Math.PI / 2) - 0.28;
+          const a1 = k * (Math.PI / 2) + 0.28;
           ctx.beginPath();
-          ctx.arc(0, 0, e.radius + 6, 0, Math.PI * 2);
+          ctx.arc(0, 0, lockR, a0, a1);
+          ctx.stroke();
+          // Outward tactical chevron tick at each quadrant apex
+          const ma = k * (Math.PI / 2);
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(ma) * (lockR - 0.5), Math.sin(ma) * (lockR - 0.5));
+          ctx.lineTo(Math.cos(ma) * (lockR + 4.2), Math.sin(ma) * (lockR + 4.2));
           ctx.stroke();
         }
+        ctx.restore();
 
+        // Tactical Elite Nameplate (Skull emblem + unit designation) & framed HP bar
+        const bw = Math.max(44, e.radius * 2.35);
+        const ratio = Math.max(0, Math.min(1, e.hp / Math.max(1, e.maxHp)));
+        const barY = e.radius + 17;
+        const barH = 4.5;
+
+        const labelText = e.eliteLabel ?? 'ELITE';
+        const skullSz = 12;
+        ctx.font = '800 8px "JetBrains Mono", monospace';
+        const textW = ctx.measureText(labelText).width;
+        const headerW = skullSz + 3 + textW;
+        const headerX = -headerW / 2;
+        const headerY = e.radius + 11.5;
+
+        ctx.drawImage(sprites.get('elite_skull'), headerX, headerY - skullSz * 0.56, skullSz, skullSz);
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 2.6;
+        ctx.strokeStyle = 'rgba(10, 8, 6, 0.92)';
+        ctx.strokeText(labelText, headerX + skullSz + 3, headerY);
+        ctx.fillStyle = '#fae187';
+        ctx.fillText(labelText, headerX + skullSz + 3, headerY);
+
+        // Framed gold-crimson Elite HP bar
+        ctx.fillStyle = 'rgba(12, 10, 8, 0.88)';
+        ctx.fillRect(-bw / 2 - 1, barY - 1, bw + 2, barH + 2);
+        ctx.fillStyle = ratio > 0.35 ? '#eab23e' : '#ff5638';
+        ctx.fillRect(-bw / 2, barY, bw * ratio, barH);
+        ctx.strokeStyle = 'rgba(242, 190, 74, 0.75)';
+        ctx.lineWidth = 0.9;
+        ctx.strokeRect(-bw / 2 - 0.5, barY - 0.5, bw + 1, barH + 1);
+      } else if (e.kind === 'hauler') {
         const bw = e.radius * 2.3;
-        const ratio = Math.max(0, e.hp / e.maxHp);
+        const ratio = Math.max(0, Math.min(1, e.hp / Math.max(1, e.maxHp)));
         ctx.fillStyle = 'rgba(0,0,0,0.75)';
         ctx.fillRect(-bw / 2, e.radius + 10, bw, 3.5);
-        ctx.fillStyle = '#e5b34c';
+        ctx.fillStyle = '#f6c453';
         ctx.fillRect(-bw / 2, e.radius + 10, bw * ratio, 3.5);
       }
       ctx.restore();
@@ -2432,50 +2548,26 @@ export class WastelandRenderer {
       }
 
       if (b.kind === 'ricochet') {
-        // High-velocity incandescent kinetic ricochet dart + fading tracer streak
+        // High-velocity incandescent kinetic ricochet dart (pre-baked sprite, zero per-frame gradient)
         const ang = Math.atan2(b.vy, b.vx);
+        const spr = sprites.getRicochetSprite(b.color);
         ctx.save();
         ctx.translate(b.x, b.y);
         ctx.rotate(ang);
-        const wake = ctx.createLinearGradient(-26, 0, 10, 0);
-        wake.addColorStop(0, 'rgba(92, 232, 224, 0)');
-        wake.addColorStop(0.55, b.color);
-        wake.addColorStop(1, '#ffffff');
-        ctx.strokeStyle = wake;
-        ctx.lineWidth = 3.0;
-        ctx.beginPath();
-        ctx.moveTo(-26, 0);
-        ctx.lineTo(10, 0);
-        ctx.stroke();
-
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.moveTo(11, 0);
-        ctx.lineTo(1, -2.2);
-        ctx.lineTo(-7, 0);
-        ctx.lineTo(1, 2.2);
-        ctx.closePath();
-        ctx.fill();
+        ctx.drawImage(spr, -32, -8);
         ctx.restore();
         continue;
       }
 
       if (b.kind === 'acid_glob') {
-        // Gritty sizzling caustic splash droplet (no cartoon border)
+        // Gritty sizzling caustic splash droplet (pre-baked radial sprite)
         const ang = Math.atan2(b.vy, b.vx);
+        const spr = sprites.get('fx_acid_glob');
+        const sz = b.radius * 3.8;
         ctx.save();
         ctx.translate(b.x, b.y);
         ctx.rotate(ang);
-        const r = b.radius * 1.25;
-        const g = ctx.createRadialGradient(r * 0.15, 0, 0.5, 0, 0, r * 1.25);
-        g.addColorStop(0, '#ecffe0');
-        g.addColorStop(0.45, '#76d94c');
-        g.addColorStop(0.85, 'rgba(42, 108, 24, 0.65)');
-        g.addColorStop(1, 'rgba(20, 60, 12, 0)');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.ellipse(0, 0, r * 1.3, r * 0.85, 0, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.drawImage(spr, -sz * 0.5, -sz * 0.5, sz, sz);
         ctx.restore();
         continue;
       }
@@ -2579,42 +2671,13 @@ export class WastelandRenderer {
       }
 
       if (b.kind === 'frost_bolt' || b.kind === 'shrapnel') {
-        // Sharp cool-spectrum friendly tracer splinter with clean cyan-tinted wake (never confused with enemy red shots)
+        // Sharp cool-spectrum friendly tracer splinter (pre-baked per color, zero per-frame gradient)
         const ang = Math.atan2(b.vy, b.vx);
+        const spr = sprites.getFrostShrapnelSprite(b.color);
         ctx.save();
         ctx.translate(b.x, b.y);
         ctx.rotate(ang);
-        const streak = ctx.createLinearGradient(-19, 0, 8, 0);
-        streak.addColorStop(0, 'rgba(92, 232, 255, 0)');
-        streak.addColorStop(0.65, b.color);
-        streak.addColorStop(1, '#ffffff');
-        ctx.strokeStyle = streak;
-        ctx.lineWidth = 2.6;
-        ctx.beginPath();
-        ctx.moveTo(-19, 0);
-        ctx.lineTo(7, 0);
-        ctx.stroke();
-
-        ctx.fillStyle = b.color;
-        ctx.strokeStyle = '#07222c';
-        ctx.lineWidth = 1.1;
-        ctx.beginPath();
-        ctx.moveTo(11, 0);
-        ctx.lineTo(1, -3.2);
-        ctx.lineTo(-9, 0);
-        ctx.lineTo(1, 3.2);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.moveTo(8.5, 0);
-        ctx.lineTo(1.5, -1.2);
-        ctx.lineTo(-4, 0);
-        ctx.lineTo(1.5, 1.2);
-        ctx.closePath();
-        ctx.fill();
+        ctx.drawImage(spr, -24, -8);
         ctx.restore();
         continue;
       }
@@ -2629,15 +2692,7 @@ export class WastelandRenderer {
         if (isHoming) {
           ctx.save();
           ctx.rotate(ang);
-          const streak = ctx.createLinearGradient(-24, 0, 0, 0);
-          streak.addColorStop(0, 'rgba(255, 102, 229, 0)');
-          streak.addColorStop(1, b.evolved ? '#f6c453' : '#ff66e5');
-          ctx.strokeStyle = streak;
-          ctx.lineWidth = 3.2;
-          ctx.beginPath();
-          ctx.moveTo(-24, 0);
-          ctx.lineTo(-4, 0);
-          ctx.stroke();
+          ctx.drawImage(sprites.getDaggerTrailSprite(Boolean(b.evolved)), -26, -5);
           ctx.restore();
         }
         ctx.rotate(rot);
@@ -2733,19 +2788,13 @@ export class WastelandRenderer {
     }
 
     // 2. Soft dark exhaust smoke wisps, jagged armor debris & hot incandescent sparks
+    const smokeSpr = sprites.get('fx_smoke_puff');
     for (const p of particles.particles) {
       ctx.save();
       ctx.globalAlpha = p.alpha;
       if (p.shape === 'smoke') {
-        const r = Math.max(2, p.size);
-        const g = ctx.createRadialGradient(p.x, p.y, 0.5, p.x, p.y, r * 1.3);
-        g.addColorStop(0, 'rgba(42, 39, 36, 0.68)');
-        g.addColorStop(0.6, 'rgba(30, 28, 26, 0.36)');
-        g.addColorStop(1, 'rgba(20, 18, 18, 0)');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, r * 1.3, 0, Math.PI * 2);
-        ctx.fill();
+        const r = Math.max(2, p.size) * 1.3;
+        ctx.drawImage(smokeSpr, p.x - r, p.y - r, r * 2, r * 2);
       } else if (p.shape === 'ring') {
         ctx.strokeStyle = p.color;
         ctx.lineWidth = 2.0 * p.alpha + 0.5;
@@ -2865,17 +2914,20 @@ export class WastelandRenderer {
     ctx.fillRect(0, 0, w, h);
 
     if (!state.menuMode && blend > 0.04 && !state.reduceFlash) {
-      // Subtle military corner rangefinder ticks tinted with equipped Stillpoint Aura!
-      const m = 12;
+      // Subtle military corner rangefinder ticks inset inside safe area / rounded screen corners!
+      const ml = 12 + this.safeInsets.left;
+      const mr = w - 12 - this.safeInsets.right;
+      const mt = 12 + this.safeInsets.top;
+      const mb = h - 12 - this.safeInsets.bottom;
       const len = 18;
       ctx.strokeStyle = state.auraOuter;
       ctx.globalAlpha = blend * 0.6;
       ctx.lineWidth = 2;
       for (const [cx, cy, sx, sy] of [
-        [m, m, 1, 1],
-        [w - m, m, -1, 1],
-        [m, h - m, 1, -1],
-        [w - m, h - m, -1, -1]
+        [ml, mt, 1, 1],
+        [mr, mt, -1, 1],
+        [ml, mb, 1, -1],
+        [mr, mb, -1, -1]
       ]) {
         ctx.beginPath();
         ctx.moveTo(cx + sx * len, cy);
@@ -3332,13 +3384,22 @@ export class WastelandRenderer {
     state: RenderState
   ): void {
     const pad = 20;
+    const minX = pad + this.safeInsets.left;
+    const maxX = w - pad - this.safeInsets.right;
+    const minY = pad + this.safeInsets.top + 96;
+    const maxY = h - pad - this.safeInsets.bottom - 16;
     const targets: Array<{ x: number; y: number; color: string; big?: boolean }> = [];
     for (const n of state.nodes) {
       targets.push({ x: n.x, y: n.y, color: n.accent });
     }
+    let elitePips = 0;
     for (const e of state.enemies) {
-      if (e.hp > 0 && e.kind === 'hauler') {
+      if (e.hp <= 0) continue;
+      if (e.kind === 'hauler') {
         targets.push({ x: e.x, y: e.y, color: '#f6c453', big: true });
+      } else if (e.isElite && !e.isBoss && elitePips < 3) {
+        targets.push({ x: e.x, y: e.y, color: '#ff7b3b', big: true });
+        elitePips++;
       }
     }
     for (const pk of state.pickups) {
@@ -3353,11 +3414,11 @@ export class WastelandRenderer {
     for (const t of targets) {
       const sx = w * 0.5 + (t.x - state.cameraX) * this.worldScale;
       const sy = h * 0.5 + (t.y - state.cameraY) * this.worldScale;
-      if (sx > pad && sx < w - pad && sy > pad + 40 && sy < h - pad) continue;
+      if (sx > minX && sx < maxX && sy > minY && sy < maxY) continue;
 
       const ang = Math.atan2(sy - h * 0.5, sx - w * 0.5);
-      const ex = Math.max(pad, Math.min(w - pad, sx));
-      const ey = Math.max(pad + 54, Math.min(h - pad, sy));
+      const ex = Math.max(minX, Math.min(maxX, sx));
+      const ey = Math.max(minY, Math.min(maxY, sy));
       const sz = t.big ? 9 : 7;
 
       ctx.save();

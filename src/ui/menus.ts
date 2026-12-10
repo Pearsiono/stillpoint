@@ -24,6 +24,7 @@ import {
   BASE_LOADOUT_POINTS,
   getActiveLoadout,
   getLoadoutBudget,
+  getModuleConflictReason,
   MODULE_CATEGORIES,
   MODULE_ORDER,
   MODULES
@@ -117,6 +118,7 @@ type BoolSettingKey = 'music' | 'sfx' | 'haptics' | 'reduceFlash';
 
 const PRESET_LABELS: readonly string[] = ['A', 'B', 'C'];
 const APP_VERSION_LABEL = 'v1.0.0';
+const RESET_CONFIRM_MIN_DELAY_MS = 700;
 
 export interface PauseBuildInfo {
   sectorId: SectorId;
@@ -181,6 +183,7 @@ export class OverlayController {
   private saveModalMode: 'none' | 'export' | 'import' = 'none';
   private resetConfirmArmed = false;
   private resetConfirmTimer = 0;
+  private resetArmedAt = 0;
   private lastPauseBuild?: PauseBuildInfo;
   private heatOpen = false;
   private oddsOpen = false;
@@ -202,6 +205,13 @@ export class OverlayController {
   private toastEl: HTMLDivElement | null = null;
   private toastTimer = 0;
   private toastQueue: string[] = [];
+  private draftGuardUntil = 0;
+  private purchaseGuardUntil = 0;
+  private pendingExternalRefresh = false;
+  private canvasObserver: IntersectionObserver | null = null;
+  private bakeQueue: HTMLCanvasElement[] = [];
+  private bakeRaf = 0;
+  private bakeGen = 0;
 
   constructor(parent: HTMLElement, save: MetaSave, actions: OverlayActions) {
     this.container = document.createElement('div');
@@ -234,6 +244,11 @@ export class OverlayController {
   }
 
   handleExternalSaveReplaced(): void {
+    if (this.saveModalMode !== 'none') {
+      // Do not wipe a backup code being pasted or read in the transfer modal
+      this.pendingExternalRefresh = true;
+      return;
+    }
     this.resetTransientMenuState();
     if (this.currentPhase === 'menu' && !this.reelItems) {
       this.renderHub(true);
@@ -282,6 +297,7 @@ export class OverlayController {
       choices?: UpgradeChoice[];
       level?: number;
       rerolls?: number;
+      canReroll?: boolean;
       draftKind?: DraftKind;
       draftSlots?: DraftSlotContext;
       stats?: RunStats;
@@ -291,6 +307,7 @@ export class OverlayController {
     this.currentPhase = phase;
     this.cancelReel();
     this.stopFxPreviewLoop();
+    this.cancelCanvasHydration();
 
     if (phase === 'playing') {
       this.settingsOpen = false;
@@ -316,7 +333,8 @@ export class OverlayController {
         options?.level ?? 1,
         options?.rerolls ?? 0,
         options?.draftKind ?? 'level',
-        options?.draftSlots
+        options?.draftSlots,
+        options?.canReroll ?? true
       );
       return;
     }
@@ -352,6 +370,7 @@ export class OverlayController {
 
   private renderHub(preserveScroll = false): void {
     this.stopFxPreviewLoop();
+    this.cancelCanvasHydration();
     const prevScroll = preserveScroll
       ? this.container.querySelector('.hub-content')?.scrollTop ?? 0
       : 0;
@@ -955,19 +974,19 @@ export class OverlayController {
     `;
 
     const stdRates = [
-      { label: 'Mil-Spec', pct: '60%', flex: 60, color: '#5b82d6' },
-      { label: 'Restricted', pct: '25%', flex: 25, color: '#9c6ae6' },
-      { label: 'Classified', pct: '10.5%', flex: 10.5, color: '#d64eb8' },
-      { label: 'Covert', pct: '3.7%', flex: 3.7, color: '#d9483b' },
-      { label: 'Relic ★', pct: '0.8%', flex: 0.8, color: '#e2a93b' }
+      { label: RARITY_META.milspec.label, pct: '60%', flex: 60, color: RARITY_META.milspec.color },
+      { label: RARITY_META.restricted.label, pct: '25%', flex: 25, color: RARITY_META.restricted.color },
+      { label: RARITY_META.classified.label, pct: '10.5%', flex: 10.5, color: RARITY_META.classified.color },
+      { label: RARITY_META.covert.label, pct: '3.7%', flex: 3.7, color: RARITY_META.covert.color },
+      { label: RARITY_META.contraband.label, pct: '0.8%', flex: 0.8, color: RARITY_META.contraband.color }
     ];
 
     const relicRates = [
-      { label: 'Mil-Spec', pct: '28%', flex: 28, color: '#5b82d6' },
-      { label: 'Restricted', pct: '38%', flex: 38, color: '#9c6ae6' },
-      { label: 'Classified', pct: '23%', flex: 23, color: '#d64eb8' },
-      { label: 'Covert', pct: '8.8%', flex: 8.8, color: '#d9483b' },
-      { label: 'Relic ★', pct: '2.2%', flex: 2.2, color: '#e2a93b' }
+      { label: RARITY_META.milspec.label, pct: '28%', flex: 28, color: RARITY_META.milspec.color },
+      { label: RARITY_META.restricted.label, pct: '38%', flex: 38, color: RARITY_META.restricted.color },
+      { label: RARITY_META.classified.label, pct: '23%', flex: 23, color: RARITY_META.classified.color },
+      { label: RARITY_META.covert.label, pct: '8.8%', flex: 8.8, color: RARITY_META.covert.color },
+      { label: RARITY_META.contraband.label, pct: '2.2%', flex: 2.2, color: RARITY_META.contraband.color }
     ];
 
     return `
@@ -1268,7 +1287,7 @@ export class OverlayController {
 
           <div class="inspect-stage">
             <canvas class="fx-preview-canvas" id="inspect-fx-canvas" width="320" height="320" data-inspect-fx="${item.uid}"></canvas>
-            ${item.specialTag ? `<span class="special-pill">${item.specialTag}</span>` : ''}
+            ${item.specialTag ? `<span class="special-pill">${escapeHtml(item.specialTag)}</span>` : ''}
           </div>
 
           <div class="odds-hero-bar ${oddsTier}">
@@ -1340,7 +1359,7 @@ export class OverlayController {
 
           <button class="inspect-stage" id="btn-inspect-ship" aria-label="Preview next ship">
             <canvas class="coated-canvas inspect-ship" width="240" height="240" data-vid="${previewVid}" data-cuid="${item.uid}"></canvas>
-            ${item.specialTag ? `<span class="special-pill">${item.specialTag}</span>` : ''}
+            ${item.specialTag ? `<span class="special-pill">${escapeHtml(item.specialTag)}</span>` : ''}
           </button>
 
           <div class="odds-hero-bar ${oddsTier}">
@@ -1413,6 +1432,7 @@ export class OverlayController {
           const equipped = activeMods.includes(id);
           const isRisk = mod.points < 0;
           const canAfford = !unlocked && this.save.shards >= mod.unlockCost;
+          const conflict = unlocked && !equipped ? getModuleConflictReason(activeMods, id) : null;
           const fits = equipped || isRisk || mod.points <= budget.remaining;
           const ptText = isRisk ? `+${Math.abs(mod.points)} pt` : `${mod.points} pt`;
           const tier = isRisk ? 'mythic' : mod.points >= 3 ? 'gold' : mod.points === 2 ? 'rare' : 'good';
@@ -1422,12 +1442,14 @@ export class OverlayController {
             rightHtml = `<span class="buy-pill ${canAfford ? 'ready' : ''}">${artIconImg('shard', 11)}${mod.unlockCost}</span>`;
           } else if (equipped) {
             rightHtml = `<span class="buy-pill ${isRisk ? 'risk-on' : 'ready'}">${svgIcon('check', 12, isRisk ? '#ffe4d6' : '#161108')}</span>`;
+          } else if (conflict) {
+            rightHtml = `<span class="buy-pill mod-conflict">Blocked</span>`;
           } else {
             rightHtml = `<span class="buy-pill">Add</span>`;
           }
 
           return `
-            <button class="ledger-row mod-row ${equipped ? (isRisk ? 'risk-mark' : 'active-mark') : ''} ${unlocked && !fits ? 'mod-over' : ''}"
+            <button class="ledger-row mod-row ${equipped ? (isRisk ? 'risk-mark' : 'active-mark') : ''} ${unlocked && (!fits || conflict) ? 'mod-over' : ''}"
               data-module="${id}" style="${equipped ? `border-left-color:${mod.accent}` : ''}">
               <div class="r-frame ledger-node ${tier}">
                 ${artIconImg(mod.iconKey, 24)}
@@ -1438,6 +1460,7 @@ export class OverlayController {
                   <span class="pt-chip ${isRisk ? 'risk' : ''}">${ptText}</span>
                 </div>
                 <div class="ledger-sub">${mod.line}</div>
+                ${conflict ? `<div class="ledger-meta" style="color:#f47a72">${conflict}</div>` : ''}
               </div>
               ${rightHtml}
             </button>
@@ -1694,6 +1717,7 @@ export class OverlayController {
               <div class="manual-point"><strong>Optional rewarded ads only.</strong> STILLPOINT never shows banner or forced ads. If you tap Watch ad for a Scanner Boost, Google AdMob serves a rewarded video. You can decline Apple's tracking prompt or update regional ad consent choices at any time and still play the full game.</div>
               <div class="manual-point"><strong>Local &amp; iCloud saves.</strong> Your progress is stored on your device. On App Store builds signed into iCloud, Apple iCloud Key-Value Storage keeps your save synced privately across your own devices.</div>
               <div class="manual-point"><strong>Game Center (optional).</strong> When signed into Apple Game Center, high scores and trial achievements sync directly with Apple's Game Center service.</div>
+              <div class="manual-point"><strong>Contact &amp; deletion.</strong> Wipe local progress anytime via Settings &rarr; Reset, or email <strong>pearce.byrnes@gmail.com</strong> with privacy questions.</div>
             </div>
           </div>
           ${
@@ -1866,19 +1890,34 @@ export class OverlayController {
     this.activeReelRaf = requestAnimationFrame(step);
   }
 
-  private hydrateVisualCanvases(): void {
-    // 1. Coated ships across Play, Hangar, Skins, Inspect, Run End
-    this.container.querySelectorAll<HTMLCanvasElement>('.coated-canvas[data-vid]').forEach((cv) => {
+  private cancelCanvasHydration(): void {
+    this.bakeGen++;
+    if (this.canvasObserver) {
+      this.canvasObserver.disconnect();
+      this.canvasObserver = null;
+    }
+    if (this.bakeRaf) {
+      cancelAnimationFrame(this.bakeRaf);
+      this.bakeRaf = 0;
+    }
+    this.bakeQueue.length = 0;
+  }
+
+  private paintVisualCanvas(cv: HTMLCanvasElement): void {
+    if (cv.dataset.vid) {
       const vid = cv.dataset.vid as VesselId;
       const cuid = cv.dataset.cuid;
       const coating =
         this.save.coatings.find((c) => c.uid === cuid) ?? getEquippedCoating(this.save);
       const art = sprites.getCoatedShipArt(vid, coating, Math.min(240, cv.width));
+      const key = `${vid}:${coating.uid}:${cv.width}:${art ? '1' : '0'}`;
+      if (cv.dataset.bakedKey === key) return;
       const ctx = cv.getContext('2d');
       if (!ctx) return;
       ctx.clearRect(0, 0, cv.width, cv.height);
       if (art) {
         ctx.drawImage(art, 0, 0, cv.width, cv.height);
+        cv.dataset.bakedKey = key;
       } else {
         const accent = FINISHES[coating.finishId]?.accent ?? '#4cb5ab';
         ctx.save();
@@ -1896,14 +1935,83 @@ export class OverlayController {
         ctx.stroke();
         ctx.restore();
       }
-    });
+      return;
+    }
 
-    // 2. Rolled Effect inventory thumbnails
-    this.container.querySelectorAll<HTMLCanvasElement>('[data-fx-thumb]').forEach((cv) => {
+    if (cv.dataset.fxThumb) {
       const uid = cv.dataset.fxThumb;
+      const key = `fx:${uid}:${cv.width}`;
+      if (cv.dataset.bakedKey === key) return;
       const item = this.save.effectItems.find((e) => e.uid === uid);
-      if (item) drawEffectThumbnail(cv, item, 1.8);
-    });
+      if (item) {
+        drawEffectThumbnail(cv, item, 1.8);
+        cv.dataset.bakedKey = key;
+      }
+    }
+  }
+
+  private scheduleBakeQueue(): void {
+    if (this.bakeRaf || this.bakeQueue.length === 0) return;
+    const gen = this.bakeGen;
+    const step = () => {
+      if (gen !== this.bakeGen) return;
+      this.bakeRaf = 0;
+      const start = performance.now();
+      while (this.bakeQueue.length > 0 && performance.now() - start < 7) {
+        const cv = this.bakeQueue.shift()!;
+        if (cv.isConnected) {
+          this.paintVisualCanvas(cv);
+        }
+      }
+      if (this.bakeQueue.length > 0 && gen === this.bakeGen) {
+        this.bakeRaf = requestAnimationFrame(step);
+      }
+    };
+    this.bakeRaf = requestAnimationFrame(step);
+  }
+
+  private hydrateVisualCanvases(): void {
+    this.cancelCanvasHydration();
+    const allCanvases = Array.from(
+      this.container.querySelectorAll<HTMLCanvasElement>('.coated-canvas[data-vid], [data-fx-thumb]')
+    );
+    const lazyTargets: HTMLCanvasElement[] = [];
+
+    for (const cv of allCanvases) {
+      if (cv.closest('.locker-grid')) {
+        lazyTargets.push(cv);
+      } else {
+        this.paintVisualCanvas(cv);
+      }
+    }
+
+    if (lazyTargets.length === 0) return;
+
+    if (typeof IntersectionObserver !== 'undefined') {
+      const scrollRoot = this.container.querySelector('.hub-content');
+      const gen = this.bakeGen;
+      this.canvasObserver = new IntersectionObserver(
+        (entries) => {
+          if (gen !== this.bakeGen) return;
+          for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            const cv = entry.target as HTMLCanvasElement;
+            this.canvasObserver?.unobserve(cv);
+            this.bakeQueue.push(cv);
+          }
+          this.scheduleBakeQueue();
+        },
+        { root: scrollRoot, rootMargin: '180px 0px' }
+      );
+      for (const cv of lazyTargets) {
+        this.canvasObserver.observe(cv);
+      }
+    } else {
+      for (const cv of lazyTargets) {
+        this.bakeQueue.push(cv);
+      }
+      this.scheduleBakeQueue();
+    }
   }
 
   private startFxPreviewLoopIfNeeded(): void {
@@ -2312,14 +2420,18 @@ export class OverlayController {
       bridge.haptic('light');
       this.renderHub(true);
     });
-    this.container.querySelector('#btn-close-savexfer')?.addEventListener('click', () => {
+    const closeSaveXfer = () => {
       this.saveModalMode = 'none';
+      if (this.pendingExternalRefresh) {
+        this.pendingExternalRefresh = false;
+        this.resetTransientMenuState();
+      }
       this.renderHub(true);
-    });
+    };
+    this.container.querySelector('#btn-close-savexfer')?.addEventListener('click', closeSaveXfer);
     this.container.querySelector('#savexfer-bg')?.addEventListener('click', (e) => {
       if ((e.target as HTMLElement).id === 'savexfer-bg') {
-        this.saveModalMode = 'none';
-        this.renderHub(true);
+        closeSaveXfer();
       }
     });
     this.container.querySelector('#btn-copy-save')?.addEventListener('click', () => {
@@ -2352,13 +2464,14 @@ export class OverlayController {
     });
     this.container.querySelector('#btn-apply-save')?.addEventListener('click', () => {
       const box = this.container.querySelector<HTMLTextAreaElement>('#save-code-input');
-      const restored = box ? importSaveCode(box.value) : null;
+      const restored = box ? importSaveCode(box.value, this.save) : null;
       if (!restored) {
         bridge.haptic('error');
         this.showToast('Invalid backup code');
         return;
       }
       this.saveModalMode = 'none';
+      this.pendingExternalRefresh = false;
       this.settingsOpen = false;
       this.actions.onReplaceSave(restored);
       this.resetTransientMenuState();
@@ -2370,6 +2483,7 @@ export class OverlayController {
     this.container.querySelector('#btn-save-reset')?.addEventListener('click', () => {
       if (!this.resetConfirmArmed) {
         this.resetConfirmArmed = true;
+        this.resetArmedAt = performance.now();
         bridge.haptic('warning');
         window.clearTimeout(this.resetConfirmTimer);
         this.resetConfirmTimer = window.setTimeout(() => {
@@ -2379,10 +2493,13 @@ export class OverlayController {
         this.renderHub(true);
         return;
       }
+      // The armed button is redrawn in the same spot, so the second half of a double-tap lands on it.
+      // Only a tap that comes clearly after arming counts as the confirmation.
+      if (performance.now() - this.resetArmedAt < RESET_CONFIRM_MIN_DELAY_MS) return;
       window.clearTimeout(this.resetConfirmTimer);
       this.resetConfirmArmed = false;
       this.settingsOpen = false;
-      const fresh = resetMetaSave();
+      const fresh = resetMetaSave(this.save);
       fresh.tutorialSeen = true;
       persistMetaSave(fresh);
       this.actions.onReplaceSave(fresh);
@@ -2420,6 +2537,7 @@ export class OverlayController {
     });
 
     this.container.querySelector('#btn-randomize')?.addEventListener('click', () => {
+      if (performance.now() < this.purchaseGuardUntil) return;
       this.actions.onRandomizeBuild();
       bridge.haptic('medium');
       sound.playXp();
@@ -2701,6 +2819,7 @@ export class OverlayController {
     });
 
     this.container.querySelector('#btn-play')?.addEventListener('click', () => {
+      if (performance.now() < this.purchaseGuardUntil) return;
       const id = SECTOR_ORDER[this.browsingSectorIdx];
       if (this.save.unlockedSectors.includes(id)) {
         this.actions.onSelectSector(id);
@@ -2716,6 +2835,7 @@ export class OverlayController {
         this.save.unlockedSectors.push(id);
         this.actions.onSelectSector(id);
         persistMetaSave(this.save);
+        this.purchaseGuardUntil = performance.now() + 420;
         bridge.haptic('success');
         sound.playLevelUp();
         this.renderHub();
@@ -2750,6 +2870,7 @@ export class OverlayController {
         this.previewShipId = null;
         this.actions.onSelectVessel(vid);
         persistMetaSave(this.save);
+        this.purchaseGuardUntil = performance.now() + 420;
         bridge.haptic('success');
         sound.playLevelUp();
         this.showToast(`${v.name} unlocked`);
@@ -2766,6 +2887,7 @@ export class OverlayController {
         const wid = b.dataset.weapon as WeaponId;
         const w = WEAPONS[wid];
         if (this.save.unlockedWeapons.includes(wid)) {
+          if (performance.now() < this.purchaseGuardUntil) return;
           this.actions.onSelectWeapon(wid);
           bridge.haptic('light');
           this.renderHub(true);
@@ -2774,6 +2896,7 @@ export class OverlayController {
           this.save.unlockedWeapons.push(wid);
           this.actions.onSelectWeapon(wid);
           persistMetaSave(this.save);
+          this.purchaseGuardUntil = performance.now() + 420;
           bridge.haptic('success');
           sound.playLevelUp();
           this.showToast(`${w.name} unlocked`);
@@ -2791,6 +2914,7 @@ export class OverlayController {
         const cid = b.dataset.core as CoreId;
         const c = CORES[cid];
         if (this.save.unlockedCores.includes(cid)) {
+          if (performance.now() < this.purchaseGuardUntil) return;
           this.actions.onSelectCore(cid);
           bridge.haptic('light');
           this.renderHub(true);
@@ -2799,8 +2923,10 @@ export class OverlayController {
           this.save.unlockedCores.push(cid);
           this.actions.onSelectCore(cid);
           persistMetaSave(this.save);
+          this.purchaseGuardUntil = performance.now() + 420;
           bridge.haptic('success');
           sound.playLevelUp();
+          this.showToast(`${c.name} unlocked`);
           this.renderHub(true);
         } else {
           bridge.haptic('warning');
@@ -2832,6 +2958,7 @@ export class OverlayController {
         if (!this.save.unlockedModules.includes(id)) {
           if (unlockLoadoutModule(this.save, id)) {
             toggleLoadoutModule(this.save, id);
+            this.purchaseGuardUntil = performance.now() + 420;
             bridge.haptic('success');
             sound.playLevelUp();
             this.showToast(`${mod.name} unlocked`);
@@ -2842,6 +2969,7 @@ export class OverlayController {
           }
           return;
         }
+        if (performance.now() < this.purchaseGuardUntil) return;
         const res = toggleLoadoutModule(this.save, id);
         if (res.ok) {
           bridge.haptic('light');
@@ -2860,13 +2988,21 @@ export class OverlayController {
     level: number,
     rerolls: number,
     draftKind: DraftKind,
-    slots?: DraftSlotContext
+    slots?: DraftSlotContext,
+    canReroll = true
   ): void {
-    this.container.innerHTML = renderUpgradeDraftHtml(choices, level, rerolls, draftKind, slots);
+    this.draftGuardUntil = performance.now() + 350;
+    this.container.innerHTML = renderUpgradeDraftHtml(choices, level, rerolls, draftKind, slots, canReroll);
     this.container.querySelectorAll<HTMLButtonElement>('[data-choice]').forEach((btn) => {
-      btn.addEventListener('click', () => this.actions.onSelectUpgrade(btn.dataset.choice!));
+      btn.addEventListener('click', () => {
+        if (performance.now() < this.draftGuardUntil) return;
+        this.actions.onSelectUpgrade(btn.dataset.choice!);
+      });
     });
-    this.container.querySelector('#btn-reroll')?.addEventListener('click', () => this.actions.onReroll());
+    this.container.querySelector('#btn-reroll')?.addEventListener('click', () => {
+      if (performance.now() < this.draftGuardUntil) return;
+      this.actions.onReroll();
+    });
   }
 
   private renderPause(build?: PauseBuildInfo): void {
@@ -2989,21 +3125,25 @@ export class OverlayController {
 
     this.container.innerHTML = `
       <div class="modal-backdrop">
-        <div class="modal-box scrollable">
+        <div class="modal-box pause-modal">
           <div class="modal-head"><div class="modal-title">Paused</div></div>
-          <div class="toggle-grid">
-            <button class="toggle-tile ${s.music ? 'on' : ''}" id="p-music">${svgIcon('music', 15)} <span>Music</span></button>
-            <button class="toggle-tile ${s.sfx ? 'on' : ''}" id="p-sfx">${svgIcon('sfx', 15)} <span>Sound</span></button>
-            <button class="toggle-tile ${s.haptics ? 'on' : ''}" id="p-haptics">${svgIcon('haptics', 15)} <span>Haptics</span></button>
-            <button class="toggle-tile ${s.reduceFlash ? 'on' : ''}" id="p-flash">${svgIcon('flash', 15)} <span>Low flash</span></button>
+          <div class="pause-scroll-body">
+            <div class="toggle-grid">
+              <button class="toggle-tile ${s.music ? 'on' : ''}" id="p-music">${svgIcon('music', 15)} <span>Music</span></button>
+              <button class="toggle-tile ${s.sfx ? 'on' : ''}" id="p-sfx">${svgIcon('sfx', 15)} <span>Sound</span></button>
+              <button class="toggle-tile ${s.haptics ? 'on' : ''}" id="p-haptics">${svgIcon('haptics', 15)} <span>Haptics</span></button>
+              <button class="toggle-tile ${s.reduceFlash ? 'on' : ''}" id="p-flash">${svgIcon('flash', 15)} <span>Low flash</span></button>
+            </div>
+            <button class="ctrl-mode-btn" id="p-ctrl">
+              <span>Steer mode</span>
+              <span class="ctrl-mode-pill">${ctrlLabel}</span>
+            </button>
+            ${buildHtml}
           </div>
-          <button class="ctrl-mode-btn" id="p-ctrl">
-            <span>Steer mode</span>
-            <span class="ctrl-mode-pill">${ctrlLabel}</span>
-          </button>
-          ${buildHtml}
-          <button class="battle-btn" id="btn-resume">Resume</button>
-          <button class="ghost-btn" id="btn-quit">Quit run</button>
+          <div class="pause-footer">
+            <button class="battle-btn" id="btn-resume">Resume</button>
+            <button class="ghost-btn" id="btn-quit">Quit run</button>
+          </div>
         </div>
       </div>
     `;
@@ -3092,15 +3232,29 @@ export class OverlayController {
             <div class="dmg-head">Damage breakdown</div>
             ${dmgEntries
               .map(([key, val]) => {
-                const isCore = key === 'core' || !(key in WEAPONS);
-                const wDef = !isCore ? WEAPONS[key as WeaponId] : null;
-                const label = wDef ? wDef.name : CORES[st.coreId].name;
-                const icon = wDef ? artIconImg(wDef.id, 18) : coreIconImg(st.coreId, 18);
+                const isEnv = key === 'env';
+                const isCore = !isEnv && (key === 'core' || !Object.prototype.hasOwnProperty.call(WEAPONS, key));
+                const wDef = !isEnv && !isCore ? WEAPONS[key as WeaponId] : null;
+                const label = isEnv
+                  ? 'Sector Hazards'
+                  : wDef
+                    ? wDef.name
+                    : CORES[st.coreId].name;
+                const icon = isEnv
+                  ? svgIcon('flash', 15, SECTORS[st.sectorId].accent)
+                  : wDef
+                    ? artIconImg(wDef.id, 18)
+                    : coreIconImg(st.coreId, 18);
                 const pct = Math.max(2, Math.round((val / totalDmg) * 100));
-                const barCol = wDef ? wDef.accent : CORES[st.coreId].accent;
+                const barCol = isEnv
+                  ? SECTORS[st.sectorId].accent
+                  : wDef
+                    ? wDef.accent
+                    : CORES[st.coreId].accent;
+                const frameTier = isEnv ? 'good' : isCore ? 'gold' : 'rare';
                 return `
                   <div class="dmg-row">
-                    <span class="r-frame ${isCore ? 'gold' : 'rare'}" style="width:24px;height:24px">${icon}</span>
+                    <span class="r-frame ${frameTier}" style="width:24px;height:24px">${icon}</span>
                     <div class="dmg-bar-wrap">
                       <div class="dmg-label-row">
                         <span>${label}</span>

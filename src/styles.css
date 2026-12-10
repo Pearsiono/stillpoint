@@ -416,6 +416,7 @@ button:focus-visible,
 
 .icon-square {
   pointer-events: auto;
+  position: relative;
   width: 34px;
   height: 34px;
   border: 1px solid var(--line-strong);
@@ -424,6 +425,12 @@ button:focus-visible,
   align-items: center;
   justify-content: center;
   color: var(--ink);
+}
+
+.icon-square::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
 }
 
 .icon-square:active {
@@ -734,6 +741,7 @@ button:focus-visible,
 }
 
 .heat-btn {
+  position: relative;
   padding: 4px 8px;
   border: 1px solid var(--line-strong);
   background: var(--bg);
@@ -741,6 +749,12 @@ button:focus-visible,
   font-size: 10.5px;
   font-weight: 700;
   color: var(--ink);
+}
+
+.heat-btn::after {
+  content: '';
+  position: absolute;
+  inset: -9px -4px;
 }
 
 .heat-btn.hot {
@@ -917,11 +931,18 @@ button:focus-visible,
 }
 
 .stage-slot-btn {
+  position: relative;
   width: 24px;
   height: 24px;
   padding: 0;
   flex-shrink: 0;
   cursor: pointer;
+}
+
+.stage-slot-btn::after {
+  content: '';
+  position: absolute;
+  inset: -10px;
 }
 
 .stage-slot-btn.slot-active {
@@ -2293,6 +2314,39 @@ a.mini-action-btn {
   -webkit-overflow-scrolling: touch;
 }
 
+.modal-box.pause-modal {
+  max-height: calc(100% - 24px);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.pause-scroll-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 2px;
+}
+
+.pause-footer {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.buy-pill.mod-conflict {
+  border-color: rgba(217, 72, 66, 0.55);
+  color: #f47a72;
+  background: rgba(217, 72, 66, 0.14);
+}
+
 .ctrl-mode-btn {
   width: 100%;
   padding: 10px 12px;
@@ -2366,12 +2420,19 @@ a.mini-action-btn {
 }
 
 .text-link-btn {
+  position: relative;
   font-family: var(--font-mono);
   font-size: 10px;
   font-weight: 700;
   color: var(--accent);
   text-decoration: underline;
   padding: 2px 4px;
+}
+
+.text-link-btn::after {
+  content: '';
+  position: absolute;
+  inset: -12px -6px;
 }
 
 /* Pause Build Inspector */

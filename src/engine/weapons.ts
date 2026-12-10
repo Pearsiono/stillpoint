@@ -72,6 +72,73 @@ export interface FlailRender {
   evolved: boolean;
 }
 
+export const MAX_PRIMARY_PLAYER_BULLETS = 200;
+export const MAX_TOTAL_PLAYER_BULLETS = 240;
+
+let primaryBulletPushSeq = 0;
+let collectingFramePrimaryBullets = false;
+const frameSpawnedPrimaryBullets: PlayerBullet[] = [];
+
+export function pushPrimaryBullet(playerBullets: PlayerBullet[], bullet: PlayerBullet): boolean {
+  if (playerBullets.length >= MAX_PRIMARY_PLAYER_BULLETS) {
+    // Reclaim the oldest transient direct-fire projectile first so late builds stay bounded
+    // while leaving dedicated headroom up to MAX_TOTAL_PLAYER_BULLETS for secondary splits/shrapnel.
+    const dropIdx = playerBullets.findIndex(
+      (b) =>
+        b.kind !== 'dagger_planted' &&
+        b.kind !== 'seeker_mine' &&
+        b.kind !== 'scythe' &&
+        b.kind !== 'mortar_shell'
+    );
+    if (dropIdx >= 0) {
+      playerBullets.splice(dropIdx, 1);
+    } else if (playerBullets.length >= MAX_TOTAL_PLAYER_BULLETS) {
+      return false;
+    }
+  }
+  playerBullets.push(bullet);
+  primaryBulletPushSeq++;
+  if (collectingFramePrimaryBullets) {
+    frameSpawnedPrimaryBullets.push(bullet);
+  }
+  return true;
+}
+
+/** Returns 1 for a direct hit on the enemy body/head, 0.65 for a Void Leviathan tail segment, or 0 for a miss. */
+export function getEnemyCircleHitScale(e: Enemy, x: number, y: number, hitR: number): number {
+  const dx = e.x - x;
+  const dy = e.y - y;
+  const headR = e.radius + hitR;
+  if (dx * dx + dy * dy <= headR * headR) return 1;
+  if (e.segments && e.segments.length > 0) {
+    const segR = 18 + hitR;
+    const segR2 = segR * segR;
+    for (const seg of e.segments) {
+      const sdx = seg.x - x;
+      const sdy = seg.y - y;
+      if (sdx * sdx + sdy * sdy <= segR2) return 0.65;
+    }
+  }
+  return 0;
+}
+
+export function getEnemyLineHitScale(
+  e: Enemy,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  halfWidth: number
+): number {
+  if (pointToSegmentDist(e.x, e.y, x1, y1, x2, y2) <= e.radius + halfWidth) return 1;
+  if (e.segments && e.segments.length > 0) {
+    for (const seg of e.segments) {
+      if (pointToSegmentDist(seg.x, seg.y, x1, y1, x2, y2) <= 18 + halfWidth) return 0.65;
+    }
+  }
+  return 0;
+}
+
 export function getBlastMult(player: PlayerState): number {
   const blastLv = player.passives.find((p) => p.id === 'blast_capacitor')?.level ?? 0;
   return 1 + blastLv * 0.15;
@@ -350,6 +417,7 @@ export function updateWeapons(ctx: WeaponWorldContext, dtWorld: number, dtReal: 
     player.flailAngle = (player.flailAngle + flailSpeed * dtReal) % (Math.PI * 200);
   }
 
+  // Keep weapons.ts secondary cap aligned with MAX_TOTAL_PLAYER_BULLETS
   if (ctx.justEnteredStillpoint) {
     // Seeker Mines: entering Stillpoint remotely detonates every active mine at ~2x blast radius
     let minesDetonated = 0;
@@ -362,7 +430,7 @@ export function updateWeapons(ctx: WeaponWorldContext, dtWorld: number, dtReal: 
       const dmg = b.damage * 1.45;
       particles.explode(b.x, b.y, 1.3, '#ff5c38');
       particles.ripple(b.x, b.y, r * 1.2, 13, '#ff5c38', 0.36);
-      if (b.evolved) {
+      if (b.evolved && playerBullets.length < MAX_TOTAL_PLAYER_BULLETS) {
         for (let k = 0; k < 3; k++) {
           const ang = (k * Math.PI * 2) / 3 + Math.random() * 0.6;
           playerBullets.push({
@@ -436,18 +504,33 @@ export function updateWeapons(ctx: WeaponWorldContext, dtWorld: number, dtReal: 
   if (ctx.justExitedStillpoint) {
     for (let i = hazards.length - 1; i >= 0; i--) {
       const h = hazards[i];
-      if (h.kind === 'singularity' && h.collapsed) {
+      if (
+        h.kind === 'singularity' &&
+        h.collapsed &&
+        (!h.sourceKey || h.sourceKey === 'void_mortars')
+      ) {
+        if (h.evolved) {
+          // Evolved singularities persist across Stillpoint holds: gate rapid tap-spam like Nova Pulse / Cryo Ring
+          if (player.stillpointTimeHeld < 0.25 || (h.detonateCooldown && h.detonateCooldown > 0)) {
+            h.collapsed = false;
+            continue;
+          }
+          h.detonateCooldown = 1.2;
+          h.collapsed = false;
+        } else {
+          hazards.splice(i, 1);
+        }
         const blastR = h.radius * (h.evolved ? 1.55 : 1.35);
-        const burstDmg = h.damagePerSec * (h.evolved ? 2.5 : 2.0) * blastMult;
-        if (!h.evolved) hazards.splice(i, 1);
-        else h.collapsed = false;
+        // h.damagePerSec already derives from mortar shell damage (which includes blastMult)
+        const burstDmg = h.damagePerSec * (h.evolved ? 2.5 : 2.0);
         particles.burst(h.x, h.y, '#d96bff', 18, 80, 260, 4, 0.45);
         particles.ripple(h.x, h.y, blastR * 1.4, 14, '#d96bff', 0.4);
         sound.playShoot('mortar');
         for (const e of [...enemies]) {
           if (e.hp <= 0) continue;
-          if (Math.hypot(e.x - h.x, e.y - h.y) <= blastR + e.radius) {
-            ctx.damageEnemy(e, burstDmg, '#e09eff', true, 'void_mortars');
+          const hitScale = getEnemyCircleHitScale(e, h.x, h.y, blastR);
+          if (hitScale > 0) {
+            ctx.damageEnemy(e, burstDmg * hitScale, '#e09eff', true, 'void_mortars');
             if (!ctx.isPlaying()) return;
           }
         }
@@ -474,110 +557,129 @@ export function updateWeapons(ctx: WeaponWorldContext, dtWorld: number, dtReal: 
     }
   }
 
-  // Update Rail Pylons continuously (now respects full fire-rate bonuses!)
-  updateActivePylons(ctx, dtWorld, dtReal, totalRateMult);
-  if (!ctx.isPlaying()) return;
+  // Reset per-frame primary bullet tracker BEFORE active pylons & weapons fire so Heavy Ordnance/Prism +1 pierce
+  // and Echo Matrix firing detection work accurately even when playerBullets is pinned at MAX_PRIMARY_PLAYER_BULLETS (R6),
+  // while bullets spawned outside updateWeapons (e.g. graze-planted daggers, S5) are never appended here.
+  frameSpawnedPrimaryBullets.length = 0;
+  collectingFramePrimaryBullets = true;
+  try {
+    // Update Rail Pylons continuously (now respects full fire-rate bonuses!)
+    updateActivePylons(ctx, dtWorld, dtReal, totalRateMult);
+    if (!ctx.isPlaying()) return;
 
-  // Capture startBulletLen AFTER Stillpoint mine-detonation splices so Heavy Ordnance/Prism +1 pierce hits every new shot
-  const startBulletLen = playerBullets.length;
+    for (const w of player.weapons) {
+      // Stillpoint slows weapon cadence moderately (Overclock core boosts weaponDtReal separately)
+      const dtWeapon = inStillpoint ? dtReal * 0.54 : dtWorld;
+      w.cooldown -= dtWeapon * totalRateMult;
+      w.auxTimer += w.id === 'halo_blades' || w.id === 'grav_flail' ? dtWeapon * totalRateMult : dtReal;
+      const readyBefore = w.cooldown <= 0;
 
-  for (const w of player.weapons) {
-    // Stillpoint slows weapon cadence moderately (Overclock core boosts weaponDtReal separately)
-    const dtWeapon = inStillpoint ? dtReal * 0.54 : dtWorld;
-    w.cooldown -= dtWeapon * totalRateMult;
-    w.auxTimer += w.id === 'halo_blades' || w.id === 'grav_flail' ? dtWeapon * totalRateMult : dtReal;
-    const readyBefore = w.cooldown <= 0;
-
-    const runWeapon = () => {
-      switch (w.id) {
-        case 'pulse_lance':
-          updatePulseLance(ctx, w);
-          break;
-        case 'halo_blades':
-          updateHaloBlades(ctx, w);
-          break;
-        case 'arc_tether':
-          updateArcTether(ctx, w);
-          break;
-        case 'prism_drones':
-          updatePrismDrones(ctx, w);
-          break;
-        case 'void_mortars':
-          updateVoidMortars(ctx, w);
-          break;
-        case 'phase_daggers':
-          updatePhaseDaggers(ctx, w, totalRateMult);
-          break;
-        case 'chrono_scythe':
-          updateChronoScythe(ctx, w);
-          break;
-        case 'ricochet_shard':
-          updateRicochetShard(ctx, w);
-          break;
-        case 'nova_pulse':
-          updateNovaPulse(ctx, w);
-          break;
-        case 'rail_turret':
-          updateRailTurret(ctx, w);
-          break;
-        case 'frost_nova':
-          updateFrostNova(ctx, w);
-          break;
-        case 'swarm_missiles':
-          updateSwarmMissiles(ctx, w);
-          break;
-        case 'grav_flail':
-          updateGravFlail(ctx, w);
-          break;
-        case 'acid_sprayer':
-          updateAcidSprayer(ctx, w);
-          break;
-        case 'mirror_beam':
-          updateMirrorBeam(ctx, w);
-          break;
-        case 'shatter_mine':
-          updateShatterMine(ctx, w);
-          break;
-      }
-    };
-
-    runWeapon();
-    if (!ctx.isPlaying()) break;
-    // Echo Matrix relic: every 4th fired weapon cycle triggers an instant bonus volley!
-    if (readyBefore && w.cooldown > 0 && player.relics.includes('echo_salvo')) {
-      player.echoSalvoCounter++;
-      if (player.echoSalvoCounter >= 4) {
-        player.echoSalvoCounter = 0;
-        const savedCd = w.cooldown;
-        w.cooldown = 0;
-        runWeapon();
-        w.cooldown = savedCd;
-        if (!ctx.isPlaying()) break;
-      }
-    }
-  }
-
-  // Heavy Ordnance module & Prism hull: newly fired shots gain +1 pierce (Heavy Ordnance also widens)
-  const hasHeavyOrd = player.modules.includes('heavy_ordnance');
-  const isPrismHull = ctx.vesselId === 'prism';
-  if ((hasHeavyOrd || isPrismHull) && playerBullets.length > startBulletLen) {
-    for (let i = startBulletLen; i < playerBullets.length; i++) {
-      const b = playerBullets[i];
-      if (
-        b.kind !== 'mortar_shell' &&
-        b.kind !== 'scythe' &&
-        b.kind !== 'missile' &&
-        b.kind !== 'seeker_mine'
-      ) {
-        if (hasHeavyOrd) {
-          b.pierce += 1;
-          b.radius = Math.min(11, b.radius * 1.25);
+      const runWeapon = () => {
+        switch (w.id) {
+          case 'pulse_lance':
+            updatePulseLance(ctx, w);
+            break;
+          case 'halo_blades':
+            updateHaloBlades(ctx, w);
+            break;
+          case 'arc_tether':
+            updateArcTether(ctx, w);
+            break;
+          case 'prism_drones':
+            updatePrismDrones(ctx, w);
+            break;
+          case 'void_mortars':
+            updateVoidMortars(ctx, w);
+            break;
+          case 'phase_daggers':
+            updatePhaseDaggers(ctx, w, totalRateMult);
+            break;
+          case 'chrono_scythe':
+            updateChronoScythe(ctx, w);
+            break;
+          case 'ricochet_shard':
+            updateRicochetShard(ctx, w);
+            break;
+          case 'nova_pulse':
+            updateNovaPulse(ctx, w);
+            break;
+          case 'rail_turret':
+            updateRailTurret(ctx, w);
+            break;
+          case 'frost_nova':
+            updateFrostNova(ctx, w);
+            break;
+          case 'swarm_missiles':
+            updateSwarmMissiles(ctx, w);
+            break;
+          case 'grav_flail':
+            updateGravFlail(ctx, w);
+            break;
+          case 'acid_sprayer':
+            updateAcidSprayer(ctx, w);
+            break;
+          case 'mirror_beam':
+            updateMirrorBeam(ctx, w);
+            break;
+          case 'shatter_mine':
+            updateShatterMine(ctx, w);
+            break;
         }
-        if (isPrismHull) {
-          b.pierce += 1;
+      };
+
+      const prevPushSeq = primaryBulletPushSeq;
+      const prevLasers = ctx.lasers.length;
+      const prevHazards = hazards.length;
+      const prevPylons = ctx.pylons.length;
+      const prevArcs = particles.arcs.length;
+      const prevLocks = player.missileLocks.length;
+      runWeapon();
+      if (!ctx.isPlaying()) break;
+      const actuallyFired =
+        primaryBulletPushSeq !== prevPushSeq ||
+        ctx.lasers.length !== prevLasers ||
+        hazards.length !== prevHazards ||
+        ctx.pylons.length !== prevPylons ||
+        particles.arcs.length !== prevArcs ||
+        player.missileLocks.length !== prevLocks;
+      // Echo Matrix relic: every 4th fired weapon cycle triggers an instant bonus volley!
+      if (readyBefore && w.cooldown > 0 && actuallyFired && player.relics.includes('echo_salvo')) {
+        player.echoSalvoCounter++;
+        if (player.echoSalvoCounter >= 4) {
+          player.echoSalvoCounter = 0;
+          const savedCd = w.cooldown;
+          w.cooldown = 0;
+          runWeapon();
+          w.cooldown = savedCd;
+          if (!ctx.isPlaying()) break;
         }
       }
     }
+
+    // Heavy Ordnance module & Prism hull: newly fired shots gain +1 pierce (Heavy Ordnance also widens)
+    const hasHeavyOrd = player.modules.includes('heavy_ordnance');
+    const isPrismHull = ctx.vesselId === 'prism';
+    if ((hasHeavyOrd || isPrismHull) && frameSpawnedPrimaryBullets.length > 0) {
+      for (const b of frameSpawnedPrimaryBullets) {
+        if (
+          b.kind !== 'mortar_shell' &&
+          b.kind !== 'scythe' &&
+          b.kind !== 'missile' &&
+          b.kind !== 'seeker_mine'
+        ) {
+          if (hasHeavyOrd) {
+            b.pierce += 1;
+            b.radius = Math.min(11, b.radius * 1.25);
+          }
+          if (isPrismHull) {
+            b.pierce += 1;
+          }
+        }
+      }
+    }
+  } finally {
+    collectingFramePrimaryBullets = false;
+    frameSpawnedPrimaryBullets.length = 0;
   }
 }
 
@@ -624,9 +726,11 @@ function updatePulseLance(ctx: WeaponWorldContext, w: OwnedWeapon): void {
 
       for (const e of [...enemies]) {
         if (e.hp <= 0) continue;
-        if (pointToSegmentDist(e.x, e.y, sx, sy, ex, ey) <= e.radius + beamWidth * 0.65) {
-          ctx.damageEnemy(e, dmg, w.evolved ? '#f6c453' : ctx.accentColor, true, 'pulse_lance');
+        const hitScale = getEnemyLineHitScale(e, sx, sy, ex, ey, beamWidth * 0.65);
+        if (hitScale > 0) {
+          ctx.damageEnemy(e, dmg * hitScale, w.evolved ? '#f6c453' : ctx.accentColor, true, 'pulse_lance');
           particles.burst(e.x, e.y, ctx.accentColor, 4, 40, 120, 2.5, 0.25);
+          if (!ctx.isPlaying()) return;
         }
       }
       ctx.damageShrinesAlongLine(sx, sy, ex, ey, beamWidth * 0.65, dmg);
@@ -663,7 +767,7 @@ function updatePulseLance(ctx: WeaponWorldContext, w: OwnedWeapon): void {
   sound.playShoot('pulse');
   for (let i = 0; i < shots; i++) {
     const ang = aimAngle + (i - (shots - 1) / 2) * spread;
-    playerBullets.push({
+    pushPrimaryBullet(playerBullets, {
       id: ctx.nextId(),
       kind: 'pulse',
       x: player.x + Math.cos(ang) * 12,
@@ -697,7 +801,7 @@ function updateHaloBlades(ctx: WeaponWorldContext, w: OwnedWeapon): void {
       : player.facingAngle;
     for (let i = -1; i <= 1; i++) {
       const ang = baseAng + i * 0.24;
-      playerBullets.push({
+      pushPrimaryBullet(playerBullets, {
         id: ctx.nextId(),
         kind: 'parry_shard',
         x: player.x + Math.cos(ang) * 24,
@@ -742,10 +846,10 @@ function updateHaloBlades(ctx: WeaponWorldContext, w: OwnedWeapon): void {
   for (const blade of blades) {
     for (const e of snap) {
       if (e.hp <= 0) continue;
-      const dx = e.x - blade.x;
-      const dy = e.y - blade.y;
-      if (dx * dx + dy * dy <= (blade.radius + e.radius) ** 2) {
-        ctx.damageEnemy(e, dmg, '#4effb4', false, 'halo_blades');
+      const hitScale = getEnemyCircleHitScale(e, blade.x, blade.y, blade.radius);
+      if (hitScale > 0) {
+        ctx.damageEnemy(e, dmg * hitScale, '#4effb4', false, 'halo_blades');
+        if (!ctx.isPlaying()) return;
       }
     }
     ctx.damageShrinesInRadius(blade.x, blade.y, blade.radius, dmg);
@@ -784,6 +888,7 @@ function updateArcTether(ctx: WeaponWorldContext, w: OwnedWeapon): void {
       inFocus ? 0.22 : 0.16
     );
     ctx.damageEnemy(curr, dmg, '#6fa8ff', false, 'arc_tether');
+    if (!ctx.isPlaying()) return;
 
     for (let c = 1; c < maxChains; c++) {
       let next: Enemy | null = null;
@@ -809,6 +914,7 @@ function updateArcTether(ctx: WeaponWorldContext, w: OwnedWeapon): void {
         inFocus ? 0.22 : 0.15
       );
       ctx.damageEnemy(next, dmg * Math.pow(0.92, c), '#6fa8ff', false, 'arc_tether');
+      if (!ctx.isPlaying()) return;
       curr = next;
     }
 
@@ -816,6 +922,7 @@ function updateArcTether(ctx: WeaponWorldContext, w: OwnedWeapon): void {
     if (hops === 0 && maxChains > 1 && first.hp > 0) {
       particles.arc(first.x + 14, first.y - 14, first.x - 14, first.y + 14, '#b8f7ff', 2.4, 0.16);
       ctx.damageEnemy(first, dmg * 0.3, '#b8f7ff', false, 'arc_tether');
+      if (!ctx.isPlaying()) return;
     }
     lastX = curr.x;
     lastY = curr.y;
@@ -871,7 +978,7 @@ function updatePrismDrones(ctx: WeaponWorldContext, w: OwnedWeapon): void {
     for (const off of rays) {
       const ang = baseAng + off;
       const spd = (inFocus ? 560 : 450) * player.projectileSpeedMult;
-      playerBullets.push({
+      pushPrimaryBullet(playerBullets, {
         id: ctx.nextId(),
         kind: 'prism_bolt',
         x: muzzleX,
@@ -926,7 +1033,7 @@ function updateVoidMortars(ctx: WeaponWorldContext, w: OwnedWeapon): void {
     const ty = target ? target.y + (Math.random() - 0.5) * 22 : player.y + (Math.random() - 0.5) * 180;
     const flightTime = 0.42;
 
-    playerBullets.push({
+    pushPrimaryBullet(playerBullets, {
       id: ctx.nextId(),
       kind: 'mortar_shell',
       x: player.x,
@@ -1019,7 +1126,7 @@ function updateChronoScythe(ctx: WeaponWorldContext, w: OwnedWeapon): void {
   sound.playShoot('dagger');
   for (let i = 0; i < count; i++) {
     const ang = baseAng + (i - (count - 1) / 2) * 0.42;
-    playerBullets.push({
+    pushPrimaryBullet(playerBullets, {
       id: ctx.nextId(),
       kind: 'scythe',
       x: player.x,
@@ -1036,6 +1143,7 @@ function updateChronoScythe(ctx: WeaponWorldContext, w: OwnedWeapon): void {
       hitSet: new Set(),
       evolved: w.evolved,
       spinAngle: 0,
+      stillpointLaunchTimer: player.inStillpoint ? 0.16 : 0,
       returnPhase: false
     });
   }
@@ -1058,7 +1166,7 @@ function updateRicochetShard(ctx: WeaponWorldContext, w: OwnedWeapon): void {
   sound.playShoot('pulse');
   for (let i = 0; i < count; i++) {
     const ang = baseAng + (i - (count - 1) / 2) * 0.22;
-    playerBullets.push({
+    pushPrimaryBullet(playerBullets, {
       id: ctx.nextId(),
       kind: 'ricochet',
       x: player.x,
@@ -1126,9 +1234,11 @@ function fireNovaWave(
     const dx = e.x - player.x;
     const dy = e.y - player.y;
     const d = Math.hypot(dx, dy) || 1;
-    if (d <= radius + e.radius) {
-      ctx.damageEnemy(e, dmg, color, isStillpointBurst, 'nova_pulse');
-      if (!e.isBoss) {
+    const hitScale = getEnemyCircleHitScale(e, player.x, player.y, radius);
+    if (hitScale > 0) {
+      ctx.damageEnemy(e, dmg * hitScale, color, isStillpointBurst, 'nova_pulse');
+      if (!ctx.isPlaying()) return;
+      if (!e.isBoss && e.hp > 0) {
         const push = isStillpointBurst ? 56 : 32;
         e.x += (dx / d) * push;
         e.y += (dy / d) * push;
@@ -1203,8 +1313,10 @@ function updateActivePylons(
         });
         for (const e of [...enemies]) {
           if (e.hp <= 0) continue;
-          if (pointToSegmentDist(e.x, e.y, py.x, py.y, next.x, next.y) <= e.radius + beamW * 0.8 + 4) {
-            ctx.damageEnemy(e, py.damage * 1.35, '#f6c453', true, 'rail_turret');
+          const hitScale = getEnemyLineHitScale(e, py.x, py.y, next.x, next.y, beamW * 0.8 + 4);
+          if (hitScale > 0) {
+            ctx.damageEnemy(e, py.damage * 1.35 * hitScale, '#f6c453', true, 'rail_turret');
+            if (!ctx.isPlaying()) return;
           }
         }
         ctx.damageShrinesAlongLine(py.x, py.y, next.x, next.y, beamW * 0.8 + 4, py.damage * 1.35);
@@ -1214,7 +1326,7 @@ function updateActivePylons(
         if (target) {
           const ang = Math.atan2(target.y - py.y, target.x - py.x);
           const spd = 480 * player.projectileSpeedMult;
-          playerBullets.push({
+          pushPrimaryBullet(playerBullets, {
             id: ctx.nextId(),
             kind: 'pulse',
             x: py.x,
@@ -1245,7 +1357,7 @@ export function spawnPlantedDagger(
   y: number
 ): void {
   const dmg = (w.evolved ? 54 : 13 + w.level * 6) * ctx.player.damageMult;
-  ctx.playerBullets.push({
+  pushPrimaryBullet(ctx.playerBullets, {
     id: ctx.nextId(),
     kind: 'dagger_planted',
     x,
@@ -1269,43 +1381,50 @@ export function updateFrostNova(ctx: WeaponWorldContext, w: OwnedWeapon): void {
   const { player, enemies, playerBullets, hazards, particles } = ctx;
   const blastMult = getBlastMult(player);
   if (ctx.justEnteredStillpoint && player.frostShatterCooldown <= 0) {
-    // Shatter every chilled enemy within range (1.1s cooldown prevents rapid-tap exploit)
-    let shattered = 0;
+    // Snapshot chilled targets FIRST so shatter AoE chilling neighbors never chains unpredictably with spawn order
     const range = (310 + w.level * 24) * player.areaMult;
+    const chilledTargets = enemies.filter(
+      (e) =>
+        e.hp > 0 &&
+        e.chillTimer &&
+        e.chillTimer > 0 &&
+        Math.hypot(e.x - player.x, e.y - player.y) <= range
+    );
+    let shattered = 0;
     const projShatter = 1 + player.bonusProjectiles * 0.18;
     const shatterDmg = (w.evolved ? 145 : 40 + w.level * 15) * player.damageMult * blastMult * projShatter;
-    for (const e of [...enemies]) {
-      if (e.hp <= 0 || !(e.chillTimer && e.chillTimer > 0)) continue;
-      if (Math.hypot(e.x - player.x, e.y - player.y) <= range) {
-        shattered++;
-        const burstR = (w.evolved ? 86 : 58) * player.areaMult * blastMult;
-        ctx.damageEnemy(e, shatterDmg, '#9be8ff', true, 'frost_nova');
-        particles.burst(e.x, e.y, '#9be8ff', 9, 85, 220, 2.1, 0.3);
-        hazards.push({
-          id: ctx.nextId(),
-          kind: 'frost_burst',
-          x: e.x,
-          y: e.y,
-          radius: 14,
-          maxRadius: burstR,
-          damagePerSec: 0,
-          age: 0,
-          maxAge: 0.25,
-          color: '#7ee8ff',
-          collapsed: false,
-          evolved: w.evolved,
-          pullStrength: 0,
-          sourceKey: 'frost_nova'
-        });
-        for (const other of [...enemies]) {
-          if (
-            other.id !== e.id &&
-            other.hp > 0 &&
-            Math.hypot(other.x - e.x, other.y - e.y) <= burstR + other.radius
-          ) {
-            other.chillTimer = Math.max(other.chillTimer ?? 0, 2.0);
-            ctx.damageEnemy(other, shatterDmg * 0.45, '#9be8ff', false, 'frost_nova');
-          }
+    for (const e of chilledTargets) {
+      if (e.hp <= 0) continue;
+      shattered++;
+      const burstR = (w.evolved ? 86 : 58) * player.areaMult * blastMult;
+      ctx.damageEnemy(e, shatterDmg, '#9be8ff', true, 'frost_nova');
+      if (!ctx.isPlaying()) return;
+      particles.burst(e.x, e.y, '#9be8ff', 9, 85, 220, 2.1, 0.3);
+      hazards.push({
+        id: ctx.nextId(),
+        kind: 'frost_burst',
+        x: e.x,
+        y: e.y,
+        radius: 14,
+        maxRadius: burstR,
+        damagePerSec: 0,
+        age: 0,
+        maxAge: 0.25,
+        color: '#7ee8ff',
+        collapsed: false,
+        evolved: w.evolved,
+        pullStrength: 0,
+        sourceKey: 'frost_nova'
+      });
+      for (const other of [...enemies]) {
+        if (
+          other.id !== e.id &&
+          other.hp > 0 &&
+          Math.hypot(other.x - e.x, other.y - e.y) <= burstR + other.radius
+        ) {
+          other.chillTimer = Math.max(other.chillTimer ?? 0, 2.0);
+          ctx.damageEnemy(other, shatterDmg * 0.45, '#9be8ff', false, 'frost_nova');
+          if (!ctx.isPlaying()) return;
         }
       }
     }
@@ -1334,7 +1453,7 @@ export function updateFrostNova(ctx: WeaponWorldContext, w: OwnedWeapon): void {
 
   sound.playShoot('pulse');
   for (const ang of angles) {
-    playerBullets.push({
+    pushPrimaryBullet(playerBullets, {
       id: ctx.nextId(),
       kind: 'frost_bolt',
       x: player.x + Math.cos(ang) * 14,
@@ -1359,13 +1478,17 @@ function updateSwarmMissiles(ctx: WeaponWorldContext, w: OwnedWeapon): void {
   const { player, enemies, playerBullets } = ctx;
   const blastMult = getBlastMult(player);
   if (player.inStillpoint) {
+    // Clamp leftover normal-fire cooldown on Stillpoint entry so short holds paint locks right away
+    if (ctx.justEnteredStillpoint) {
+      w.cooldown = Math.min(w.cooldown, 0.04);
+    }
     // Paint lock-on reticles while in Stillpoint!
     if (w.cooldown > 0) return;
-    w.cooldown = w.evolved ? 0.095 : 0.14;
     const maxLocks = (w.evolved ? 18 : 5 + w.level * 2) + player.bonusProjectiles * 2;
     if (player.missileLocks.length < maxLocks) {
       const candidates = enemies.filter((e) => e.hp > 0 && Math.hypot(e.x - player.x, e.y - player.y) < 520);
       if (candidates.length > 0) {
+        w.cooldown = w.evolved ? 0.095 : 0.14;
         const pick = candidates[player.missileLocks.length % candidates.length];
         player.missileLocks.push(pick.id);
         sound.playGraze(player.missileLocks.length);
@@ -1384,7 +1507,7 @@ function updateSwarmMissiles(ctx: WeaponWorldContext, w: OwnedWeapon): void {
   for (let i = 0; i < count; i++) {
     const launchAng = player.facingAngle + (i % 2 === 0 ? 1 : -1) * (0.75 + Math.random() * 0.5);
     const target = findNearestEnemy(player.x, player.y, enemies, 580, true);
-    playerBullets.push({
+    pushPrimaryBullet(playerBullets, {
       id: ctx.nextId(),
       kind: 'missile',
       x: player.x,
@@ -1414,7 +1537,7 @@ function launchLockedMissiles(ctx: WeaponWorldContext, w: OwnedWeapon): void {
   sound.playShoot('mortar');
   player.missileLocks.forEach((tid, idx) => {
     const spread = (idx / Math.max(1, player.missileLocks.length)) * Math.PI * 2;
-    playerBullets.push({
+    pushPrimaryBullet(playerBullets, {
       id: ctx.nextId(),
       kind: 'missile',
       x: player.x,
@@ -1473,9 +1596,11 @@ function updateGravFlail(ctx: WeaponWorldContext, w: OwnedWeapon): void {
       const dx = e.x - fl.x;
       const dy = e.y - fl.y;
       const dist = Math.hypot(dx, dy) || 1;
-      if (dist <= fl.radius + e.radius) {
+      const hitScale = getEnemyCircleHitScale(e, fl.x, fl.y, fl.radius);
+      if (hitScale > 0) {
         slammed = true;
-        ctx.damageEnemy(e, dmg, fl.evolved ? '#f5d256' : '#e08538', player.inStillpoint, 'grav_flail');
+        ctx.damageEnemy(e, dmg * hitScale, fl.evolved ? '#f5d256' : '#e08538', player.inStillpoint, 'grav_flail');
+        if (!ctx.isPlaying()) return;
         if (!e.isBoss && e.hp > 0) {
           e.x += (dx / dist) * push;
           e.y += (dy / dist) * push;
@@ -1526,7 +1651,7 @@ function updateAcidSprayer(ctx: WeaponWorldContext, w: OwnedWeapon): void {
   for (let i = 0; i < count; i++) {
     const spread = inFocus ? 0.12 : 0.34;
     const ang = baseAng + (i - (count - 1) / 2) * spread + (Math.random() - 0.5) * 0.08;
-    playerBullets.push({
+    pushPrimaryBullet(playerBullets, {
       id: ctx.nextId(),
       kind: 'acid_glob',
       x: player.x + Math.cos(ang) * 14,
@@ -1596,9 +1721,10 @@ function updateMirrorBeam(ctx: WeaponWorldContext, w: OwnedWeapon): void {
     let firstHit: Enemy | null = null;
     for (const e of [...enemies]) {
       if (e.hp <= 0) continue;
-      if (pointToSegmentDist(e.x, e.y, player.x, player.y, ex, ey) <= e.radius + beamW * 0.6) {
+      const hitScale = getEnemyLineHitScale(e, player.x, player.y, ex, ey, beamW * 0.6);
+      if (hitScale > 0) {
         if (!firstHit) firstHit = e;
-        ctx.damageEnemy(e, dmg, '#f0bc42', inFocus, 'mirror_beam');
+        ctx.damageEnemy(e, dmg * hitScale, '#f0bc42', inFocus, 'mirror_beam');
         if (!ctx.isPlaying()) return;
         particles.burst(e.x, e.y, '#f0bc42', 3, 40, 110, 2.2, 0.2);
       }
@@ -1633,7 +1759,6 @@ function updateShatterMine(ctx: WeaponWorldContext, w: OwnedWeapon): void {
   const { player, enemies, playerBullets } = ctx;
   if (player.inStillpoint || w.cooldown > 0) return;
 
-  w.cooldown = w.evolved ? 0.68 : Math.max(0.79, 1.24 - w.level * 0.09);
   const maxMines = (w.evolved ? 12 : 7) + player.bonusProjectiles * 2;
   let activeMines = 0;
   for (const b of playerBullets) {
@@ -1641,6 +1766,7 @@ function updateShatterMine(ctx: WeaponWorldContext, w: OwnedWeapon): void {
   }
   if (activeMines >= maxMines) return;
 
+  w.cooldown = w.evolved ? 0.68 : Math.max(0.79, 1.24 - w.level * 0.09);
   const blastMult = getBlastMult(player);
   const count = (w.evolved ? 2 : w.level >= 4 ? 2 : 1) + Math.min(2, player.bonusProjectiles);
   const dmg = (w.evolved ? 72 : 44 + w.level * 5.2) * blastMult * player.damageMult;
@@ -1652,7 +1778,7 @@ function updateShatterMine(ctx: WeaponWorldContext, w: OwnedWeapon): void {
     const ang = tgt
       ? Math.atan2(tgt.y - player.y, tgt.x - player.x) + (i - (count - 1) / 2) * 0.45
       : Math.random() * Math.PI * 2;
-    playerBullets.push({
+    pushPrimaryBullet(playerBullets, {
       id: ctx.nextId(),
       kind: 'seeker_mine',
       x: player.x + Math.cos(ang) * 18,

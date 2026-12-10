@@ -2,6 +2,7 @@ import { sound } from '../audio';
 import { bridge } from '../bridge';
 import { HEAT_MODS, RELICS } from '../data/builds';
 import {
+  canRerollDropPodChoices,
   createInitialEquipmentState,
   EQUIPMENT,
   generateDropPodChoices,
@@ -27,6 +28,7 @@ import {
 } from '../data/meta';
 import { SECTORS } from '../data/sectors';
 import {
+  canRerollUpgradeChoices,
   generateUpgradeChoices,
   MAX_PASSIVE_SLOTS,
   MAX_WEAPON_SLOTS,
@@ -82,6 +84,9 @@ import { WastelandRenderer } from './renderer';
 import {
   findNearestEnemy,
   getBlastMult,
+  getEnemyCircleHitScale,
+  getEnemyLineHitScale,
+  MAX_TOTAL_PLAYER_BULLETS,
   pointToSegmentDist,
   spawnPlantedDagger,
   updateWeapons,
@@ -140,7 +145,7 @@ export class StillpointGame {
   weaponId: WeaponId = 'pulse_lance';
   coreId: CoreId = 'deflector';
   skinId: SkinId = 'cyanide';
-  sectorId: SectorId = 'drift';
+  sectorId: SectorId = 'proving';
   menuSheetOpen = false;
 
   enemies: Enemy[] = [];
@@ -195,6 +200,14 @@ export class StillpointGame {
   private crateBoostConsumed = false;
   private inExecChain = false;
   private inPrismSplit = false;
+  private pendingStillpointExit: {
+    held: number;
+    coreActive: boolean;
+    railCharge: number;
+    missileLocks: number[];
+    ventBoost: boolean;
+    hadSnapFocus: boolean;
+  } | null = null;
   private metaCommitted = {
     shards: 0,
     kills: 0,
@@ -202,6 +215,11 @@ export class StillpointGame {
     runCounted: false,
     heatClearCounted: false
   };
+  private runStartBestScore = 0;
+  private runStartBestTime = 0;
+  private runStartBestGraze = 0;
+  private loopErrorCount = 0;
+  private lastLoopErrorLogAt = 0;
 
   get isBossDraft(): boolean {
     return this.pendingDraftKind === 'chest';
@@ -223,6 +241,19 @@ export class StillpointGame {
     return MAX_EQUIPMENT_SLOTS;
   }
 
+  get canRerollCurrentDraft(): boolean {
+    if (!this.player || this.player.rerolls <= 0) return false;
+    const draftCount = this.player.modules.includes('risk_strict') ? 2 : 3;
+    return this.pendingDraftKind === 'pod'
+      ? canRerollDropPodChoices(this.player, draftCount)
+      : canRerollUpgradeChoices(
+          this.player,
+          draftCount,
+          this.pendingDraftKind === 'chest',
+          this.vesselId
+        );
+  }
+
   constructor(canvas: HTMLCanvasElement, save: MetaSave, callbacks: GameCallbacks) {
     this.canvas = canvas;
     this.save = save;
@@ -238,6 +269,10 @@ export class StillpointGame {
     sound.setSector(this.sectorId);
 
     this.applyAccentCss();
+    // Snapshot pre-run records so mid-run background flushes (M13) never suppress "New best" badges at run end (R10)
+    this.runStartBestScore = this.save.bestScore;
+    this.runStartBestTime = this.save.bestTimeSec;
+    this.runStartBestGraze = this.save.bestSingleParry;
     this.resetWorldState(this.vesselId);
     this.handleResize();
     window.addEventListener('resize', () => this.handleResize());
@@ -250,12 +285,21 @@ export class StillpointGame {
     }
     document.addEventListener('visibilitychange', () => {
       sound.setSuspended(document.hidden);
-      if (document.hidden && this.phase === 'playing') this.pauseGame();
+      if (document.hidden) {
+        if (this.phase === 'playing') this.pauseGame();
+        this.flushRunProgressForBackground();
+      }
+    });
+    window.addEventListener('blur', () => {
+      if (this.phase === 'playing') this.pauseGame();
     });
     bridge.onAppLifecycle((ev) => {
       if (ev === 'resign' || ev === 'audio_began') {
         sound.setSuspended(true);
-        if (ev === 'resign' && this.phase === 'playing') this.pauseGame();
+        if (ev === 'resign') {
+          if (this.phase === 'playing') this.pauseGame();
+          this.flushRunProgressForBackground();
+        }
       } else if (ev === 'active' || ev === 'audio_ended') {
         sound.setSuspended(false);
       }
@@ -268,8 +312,17 @@ export class StillpointGame {
       const rawDt = (now - this.lastFrameTs) / 1000;
       this.lastFrameTs = now;
       const dtReal = Math.min(0.05, Math.max(0.001, rawDt));
-      this.update(dtReal);
-      this.renderFrame();
+      try {
+        this.update(dtReal);
+        this.renderFrame();
+      } catch (err) {
+        // Keep the frame loop alive if a transient draw/update error occurs, while logging diagnostics cleanly
+        this.loopErrorCount++;
+        if (this.loopErrorCount <= 3 || now - this.lastLoopErrorLogAt >= 5000) {
+          this.lastLoopErrorLogAt = now;
+          console.error(`[STILLPOINT] Frame loop error (#${this.loopErrorCount}):`, err);
+        }
+      }
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
@@ -426,6 +479,10 @@ export class StillpointGame {
     this.input.setControlMode(this.save.settings.controlMode);
     sound.setSector(this.sectorId);
     this.applyAccentCss();
+    // Snapshot pre-run records so mid-run background flushes (M13) never suppress "New best" badges at run end (R10)
+    this.runStartBestScore = this.save.bestScore;
+    this.runStartBestTime = this.save.bestTimeSec;
+    this.runStartBestGraze = this.save.bestSingleParry;
     this.resetWorldState(this.vesselId);
     this.seedOpeningWave();
     this.input.resetForNewRun();
@@ -438,14 +495,36 @@ export class StillpointGame {
     this.emitHud();
   }
 
+  private captureStillpointInterrupt(): void {
+    const p = this.player;
+    if (p.inStillpoint) {
+      const ventBoost =
+        p.modules.includes('emergency_vent') &&
+        p.kineticCharge / Math.max(1, p.maxKineticCharge) <= 0.25 &&
+        p.stillpointTimeHeld > 0.15;
+      this.pendingStillpointExit = {
+        held: p.stillpointTimeHeld,
+        coreActive: p.coreActiveThisHold,
+        railCharge: p.railChargeTime,
+        missileLocks: [...p.missileLocks],
+        ventBoost,
+        hadSnapFocus: p.snapFocusReady
+      };
+    }
+    p.inStillpoint = false;
+    p.stillpointBlend = 0;
+    p.coreActiveThisHold = false;
+    p.railChargeTime = 0;
+    p.snapFocusReady = false;
+    p.missileLocks.length = 0;
+    sound.setStillpointBlend(0);
+  }
+
   pauseGame(): void {
     if (this.phase !== 'playing') return;
     this.phase = 'paused';
-    this.player.inStillpoint = false;
-    this.player.coreActiveThisHold = false;
-    this.player.missileLocks.length = 0;
+    this.captureStillpointInterrupt();
     this.input.setEnabled(false);
-    sound.setStillpointBlend(0);
     this.callbacks.onPhaseChange('paused');
   }
 
@@ -460,7 +539,10 @@ export class StillpointGame {
   returnToMenu(): void {
     if (this.phase === 'paused' || this.phase === 'levelup') {
       this.finalizeMetaProgress(false);
+    } else if (this.phase === 'victory') {
+      this.finalizeMetaProgress(true);
     }
+    this.pendingStillpointExit = null;
     this.phase = 'menu';
     this.input.setEnabled(false);
     sound.setGameState(false, false);
@@ -568,7 +650,7 @@ export class StillpointGame {
       } else if (picked.equipmentId === 'repair_drone') {
         const w = es.welders[mountIdx] ?? es.welders[0];
         w.initialized = false;
-        w.orbitAngle = mountIdx === 0 ? 0.7 : 0.7 + Math.PI;
+        w.orbitAngle = es.welderOrbitAngle + mountIdx * Math.PI;
       }
       this.particles.ripple(this.player.x, this.player.y, 195, 13, def.accent, 0.48);
       this.particles.callout(
@@ -640,7 +722,9 @@ export class StillpointGame {
   }
 
   rerollChoices(): UpgradeChoice[] {
-    if (this.phase !== 'levelup' || this.player.rerolls <= 0) return this.currentChoices;
+    if (this.phase !== 'levelup' || this.player.rerolls <= 0 || !this.canRerollCurrentDraft) {
+      return this.currentChoices;
+    }
     this.player.rerolls--;
     bridge.haptic('light');
     const draftCount = this.player.modules.includes('risk_strict') ? 2 : 3;
@@ -710,6 +794,7 @@ export class StillpointGame {
       shieldRegenTimer: 0,
       shieldHitDelay: 0,
       invulnTimer: 0,
+      hitInvulnTimer: 0,
       contactInvulnTimer: 0,
       hitSfxCooldown: 0,
       hitFlash: 0,
@@ -765,6 +850,7 @@ export class StillpointGame {
       curses: [],
       equipState: createInitialEquipmentState(),
       trail: [],
+      trailSampleTimer: 0,
       distanceMovedSinceDagger: 0,
       distanceMovedSinceMine: 0,
       momentumMoveTime: 0,
@@ -803,6 +889,9 @@ export class StillpointGame {
       coreActiveThisHold: false
     };
 
+    // Reset per-run heal/overhaul bonus BEFORE recomputing stats so Retry never carries bonus damage
+    this.bonusHealDmg = 0;
+    this.pendingStillpointExit = null;
     this.recomputePlayerStats();
     this.player.hp = this.player.maxHp;
     this.player.shield = this.player.maxShield;
@@ -1109,6 +1198,24 @@ export class StillpointGame {
     let justExited = wasStillpoint && !player.inStillpoint;
     let stalledOut = false;
 
+    // Flush any Stillpoint exit payloads captured when a draft or pause interrupted a hold
+    let forcedExitVent = false;
+    let restoredForcedExit = false;
+    if (this.pendingStillpointExit) {
+      const snap = this.pendingStillpointExit;
+      this.pendingStillpointExit = null;
+      if (!player.inStillpoint) {
+        player.stillpointTimeHeld = snap.held;
+        player.coreActiveThisHold = snap.coreActive;
+        player.railChargeTime = snap.railCharge;
+        player.missileLocks = snap.missileLocks;
+        player.snapFocusReady = snap.hadSnapFocus;
+        forcedExitVent = snap.ventBoost;
+        justExited = true;
+        restoredForcedExit = true;
+      }
+    }
+
     if (justEntered) {
       this.hasUsedStillpoint = true;
       player.stillpointTimeHeld = 0;
@@ -1181,7 +1288,7 @@ export class StillpointGame {
     }
 
     if (justExited) {
-      let ventBoost = false;
+      let ventBoost = forcedExitVent;
       if (stalledOut) {
         // Greedy Focus depletion -> Reactor Stall lockout!
         const stallDur = player.modules.includes('emergency_vent') ? 1.2 : 2.4;
@@ -1193,9 +1300,10 @@ export class StillpointGame {
         this.particles.burst(player.x, player.y, '#ff7043', 10, 45, 145, 2.6, 0.34);
         this.particles.callout(player.x, player.y - 42, 'REACTOR STALL', '#ff5c47', 1.12, 0.85);
       } else if (
-        player.modules.includes('emergency_vent') &&
-        player.kineticCharge / Math.max(1, player.maxKineticCharge) <= 0.25 &&
-        player.stillpointTimeHeld > 0.15
+        ventBoost ||
+        (player.modules.includes('emergency_vent') &&
+          player.kineticCharge / Math.max(1, player.maxKineticCharge) <= 0.25 &&
+          player.stillpointTimeHeld > 0.15)
       ) {
         ventBoost = true;
         this.particles.callout(player.x, player.y - 38, 'EMERGENCY VENT', '#e08538', 1.02, 0.65);
@@ -1212,7 +1320,9 @@ export class StillpointGame {
         player.coldStartReady = true;
         player.coldStartCooldown = 1.8;
       }
-      sound.playStillpointExit();
+      if (!restoredForcedExit) {
+        sound.playStillpointExit();
+      }
       this.activateStillpointCoreExit(ventBoost);
       player.coreActiveThisHold = false;
       player.railChargeTime = 0;
@@ -1290,6 +1400,10 @@ export class StillpointGame {
           const scale = rawDist > maxStep ? maxStep / rawDist : 1;
           const stepX = worldDx * scale;
           const stepY = worldDy * scale;
+          if (scale < 1) {
+            // Carry over a small capped remainder (<=32px screen) so snappy micro-flicks finish accurately without rubber-band lag
+            this.input.restoreDirectDelta((worldDx - stepX) * wScale, (worldDy - stepY) * wScale, 32);
+          }
           player.x += stepX;
           player.y += stepY;
           player.vx = stepX / dtReal;
@@ -1335,7 +1449,9 @@ export class StillpointGame {
         }
       }
 
-      if (Math.random() < 0.58) {
+      player.trailSampleTimer += dtReal;
+      if (player.trailSampleTimer >= 0.028) {
+        player.trailSampleTimer %= 0.028;
         player.trail.push({ x: player.x, y: player.y, alpha: 0.9 });
         if (player.trail.length > 14) player.trail.shift();
       }
@@ -1388,6 +1504,12 @@ export class StillpointGame {
     if (player.invulnTimer > 0) {
       player.invulnTimer = Math.max(0, player.invulnTimer - dtReal);
     }
+    if (player.hitInvulnTimer > 0) {
+      // Scale brief post-hit grace gently during Stillpoint so one dense spread never multi-hits in slow-mo,
+      // while keeping Blink / Aegis Protocol / EMP invulnTimer strictly in real time.
+      const hitDt = Math.max(dtWorld, dtReal * 0.35);
+      player.hitInvulnTimer = Math.max(0, player.hitInvulnTimer - hitDt);
+    }
     if (player.contactInvulnTimer > 0) {
       // Scale contact-overlap cooldown gently during Stillpoint so overlapping enemies never tick 5x/sec
       const contactDt = Math.max(dtWorld, dtReal * 0.35);
@@ -1421,6 +1543,7 @@ export class StillpointGame {
     this.updateDropPodDirector(dtWorld);
     this.updateWorldNodes(dtWorld, dtReal);
     this.updateDecoysAndMeteors(dtWorld, dtReal);
+    if (this.phase !== 'playing') return;
     this.updateMinesAndEchoes(dtWorld, dtReal);
     if (this.phase !== 'playing') return;
     this.updateBossDirector(dtWorld, dtReal);
@@ -1547,7 +1670,7 @@ export class StillpointGame {
         if ((b.x - p.x) ** 2 + (b.y - p.y) ** 2 <= domeR * domeR) {
           this.enemyBullets.splice(i, 1);
           erased++;
-          if (erased <= 8 && this.playerBullets.length < 180) {
+          if (erased <= 8 && this.playerBullets.length < MAX_TOTAL_PLAYER_BULLETS) {
             const tgt = findNearestEnemy(b.x, b.y, this.enemies, 520, true);
             const ang = tgt ? Math.atan2(tgt.y - b.y, tgt.x - b.x) : Math.atan2(b.y - p.y, b.x - p.x);
             this.playerBullets.push({
@@ -1859,10 +1982,12 @@ export class StillpointGame {
       let hits = 0;
       for (const e of [...this.enemies]) {
         if (e.hp <= 0) continue;
-        if (pointToSegmentDist(e.x, e.y, p.x, p.y, ex, ey) <= e.radius + beamW * 0.65) {
+        const hitScale = getEnemyLineHitScale(e, p.x, p.y, ex, ey, beamW * 0.65);
+        if (hitScale > 0) {
           hits++;
-          this.damageEnemy(e, dmg, '#ff7b47', true);
+          this.damageEnemy(e, dmg * hitScale, '#ff7b47', true);
           this.particles.burst(e.x, e.y, '#ff7b47', 6, 60, 180, 2.5, 0.3);
+          if (this.phase !== 'playing') return;
         }
       }
       this.damageShrinesAlongLine(p.x, p.y, ex, ey, beamW * 0.65, dmg);
@@ -1874,10 +1999,11 @@ export class StillpointGame {
     // Detonate Blink Decoys on touch-down!
     if (this.coreId === 'blink' && this.decoys.length > 0) {
       firedExitCore = true;
-      for (const d of this.decoys) {
+      const toDetonate = this.decoys.splice(0, this.decoys.length);
+      for (const d of toDetonate) {
         this.detonateDecoy(d, ventBoost);
+        if (this.phase !== 'playing') return;
       }
-      this.decoys.length = 0;
     }
 
     // Gravity Siphon: shatter all sucked-in enemies outward + fire shrapnel ring + pull XP on touch-down!
@@ -1924,6 +2050,7 @@ export class StillpointGame {
         const dist = Math.hypot(dx, dy) || 1;
         if (dist <= blastR + e.radius) {
           this.damageEnemy(e, e.isBoss ? dmg * 1.6 : dmg, '#ff9f43', true);
+          if (this.phase !== 'playing') return;
           if (!e.isBoss && e.hp > 0) {
             e.x += (dx / dist) * 64;
             e.y += (dy / dist) * 64;
@@ -1933,6 +2060,7 @@ export class StillpointGame {
 
       const shrapCount = 10;
       for (let i = 0; i < shrapCount; i++) {
+        if (this.playerBullets.length >= MAX_TOTAL_PLAYER_BULLETS) break;
         const ang = (i * Math.PI * 2) / shrapCount;
         this.playerBullets.push({
           id: this.nextEntityId++,
@@ -1967,6 +2095,7 @@ export class StillpointGame {
       for (const e of [...this.enemies]) {
         if (e.hp > 0 && Math.hypot(e.x - p.x, e.y - p.y) <= ventR + e.radius) {
           this.damageEnemy(e, ventDmg, '#e08538', true, 'core');
+          if (this.phase !== 'playing') return;
         }
       }
     }
@@ -1985,10 +2114,12 @@ export class StillpointGame {
     for (const e of [...this.enemies]) {
       if (e.hp > 0 && Math.hypot(e.x - d.x, e.y - d.y) <= blastR + e.radius) {
         this.damageEnemy(e, dmg, '#cf7dff', true);
+        if (this.phase !== 'playing') return;
       }
     }
     const shards = amplified ? 12 : 8;
     for (let i = 0; i < shards; i++) {
+      if (this.playerBullets.length >= MAX_TOTAL_PLAYER_BULLETS) break;
       const ang = (i * Math.PI * 2) / shards;
       this.playerBullets.push({
         id: this.nextEntityId++,
@@ -2039,6 +2170,7 @@ export class StillpointGame {
       if (dist <= rad + e.radius) {
         e.burnTimer = Math.max(e.burnTimer ?? 0, 3.0);
         this.damageEnemy(e, dmg, '#ff7b24', true);
+        if (this.phase !== 'playing') return;
         if (!e.isBoss && e.hp > 0) {
           e.x += (dx / dist) * 32;
           e.y += (dy / dist) * 32;
@@ -2073,6 +2205,7 @@ export class StillpointGame {
         for (const e of [...this.enemies]) {
           if (e.hp > 0 && Math.hypot(e.x - m.x, e.y - m.y) <= m.radius + e.radius) {
             this.damageEnemy(e, m.damage, '#ff7b47', true);
+            if (this.phase !== 'playing') return;
           }
         }
         this.damageShrinesInRadius(m.x, m.y, m.radius, m.damage);
@@ -2748,11 +2881,12 @@ export class StillpointGame {
     }
     const decoyInsts = getEquipmentInstances(p, 'holo_decoy');
     if (decoyInsts.length > 0) {
-      const maxActiveDecoys = decoyInsts.length;
       for (let idx = 0; idx < decoyInsts.length; idx++) {
         const lv = decoyInsts[idx].level;
         const specs = getHoloDecoySpecs(lv);
-        if (this.holoDecoys.length < maxActiveDecoys) {
+        // Each mount tracks its own active hologram so cooldown recharges after that mount's decoy expires
+        const slotHasActiveDecoy = this.holoDecoys.some((hd) => hd.mountIdx === idx);
+        if (!slotHasActiveDecoy) {
           es.decoyCooldowns[idx] = Math.max(0, es.decoyCooldowns[idx] - dtWorld);
           if (es.decoyCooldowns[idx] <= 0) {
             const threat = findNearestEnemy(p.x, p.y, this.enemies, 460, false);
@@ -2769,6 +2903,7 @@ export class StillpointGame {
               }
               this.holoDecoys.push({
                 id: this.nextEntityId++,
+                mountIdx: idx,
                 x: hx,
                 y: hy,
                 vx: Math.cos(spawnAng) * 32,
@@ -2795,10 +2930,14 @@ export class StillpointGame {
     if (welderInsts.length > 0) {
       const bloodPact = p.modules.includes('blood_pact');
       const weldSpeedMult = (p.inStillpoint ? 1.5 : 1) * (bloodPact ? 1.3 : 1);
+      const anyWelderBeaming = welderInsts.some((_, idx) => es.welders[idx].beamTimer > 0);
+      // Drive both twin welders from one shared orbit phase so opposite drones never drift into overlap
+      es.welderOrbitAngle =
+        (es.welderOrbitAngle + dtReal * (anyWelderBeaming ? 1.3 : 2.1)) % (Math.PI * 200);
       for (let idx = 0; idx < welderInsts.length; idx++) {
         const specs = getWelderSpecs(welderInsts[idx].level);
         const w = es.welders[idx];
-        w.orbitAngle += dtReal * (w.beamTimer > 0 ? 1.15 : 2.1);
+        w.orbitAngle = es.welderOrbitAngle + idx * Math.PI;
         const orbitDist = w.beamTimer > 0 ? 31 : 39;
         const goalX = p.x + Math.cos(w.orbitAngle) * orbitDist;
         const goalY = p.y + Math.sin(w.orbitAngle) * orbitDist;
@@ -2898,7 +3037,7 @@ export class StillpointGame {
         // Meteor also blasts enemies inside!
         for (const e of [...this.enemies]) {
           if (e.hp > 0 && Math.hypot(e.x - m.x, e.y - m.y) <= m.radius + e.radius) {
-            this.damageEnemy(e, 45, '#ff6a26');
+            this.damageEnemy(e, 45, '#ff6a26', false, 'env', true);
             if (this.phase !== 'playing') return;
           }
         }
@@ -3032,6 +3171,9 @@ export class StillpointGame {
     enc.cy = this.player.y;
     enc.halfW = 215;
     enc.halfH = 315;
+    // Cancel any lingering meteor barrage waves so they don't resume silently right after the boss dies
+    this.meteorWavesLeft = 0;
+    this.meteorSpawnTimer = 0;
     sound.playBossWarn();
     bridge.haptic('warning');
     this.emitHud();
@@ -3331,7 +3473,8 @@ export class StillpointGame {
           rs.hitPlayer = true;
           this.damagePlayer(14, 'laser');
           if (this.phase !== 'playing') return;
-        } else if (pDist <= half + p.grazeRadius + 16 && Math.random() < dtReal * 6) {
+        } else if (!rs.hitPlayer && !rs.grazed && pDist <= half + p.grazeRadius + 16) {
+          rs.grazed = true;
           this.registerGraze(p.x, p.y);
           if (this.phase !== 'playing') return;
         }
@@ -3343,7 +3486,7 @@ export class StillpointGame {
           const eDist = rs.axis === 'h' ? Math.abs(e.y - rs.coord) : Math.abs(e.x - rs.coord);
           if (eDist <= half + e.radius) {
             if (!e.isBoss) e.stunTimer = Math.max(e.stunTimer ?? 0, 0.9);
-            this.damageEnemy(e, railDps * dtWorld, '#8ee06c', false, 'core', true, true);
+            this.damageEnemy(e, railDps * dtWorld, '#8ee06c', false, 'env', true, true);
             if (this.phase !== 'playing') return;
           }
         }
@@ -3373,7 +3516,10 @@ export class StillpointGame {
           env.grates.splice(i, 1);
           continue;
         }
-        if (g.burnCooldown > 0) g.burnCooldown = Math.max(0, g.burnCooldown - dtReal);
+        if (g.burnCooldown > 0) {
+          // Scale grate burn cooldown gently in Stillpoint (matching contact damage) so grates still punish without 6x melting
+          g.burnCooldown = Math.max(0, g.burnCooldown - Math.max(dtWorld, dtReal * 0.35));
+        }
         g.timer -= dtWorld;
 
         if (g.phase === 'dormant') {
@@ -3435,7 +3581,7 @@ export class StillpointGame {
           for (const e of [...this.enemies]) {
             if (e.hp <= 0) continue;
             if (Math.hypot(e.x - g.x, e.y - g.y) <= g.radius + e.radius) {
-              this.damageEnemy(e, grateDps * dtWorld, '#ff7b2b', false, 'core', true, true);
+              this.damageEnemy(e, grateDps * dtWorld, '#ff7b2b', false, 'env', true, true);
               if (this.phase !== 'playing') return;
             }
           }
@@ -3548,6 +3694,9 @@ export class StillpointGame {
   private updateHazards(dtWorld: number, dtReal: number): void {
     for (let i = this.hazards.length - 1; i >= 0; i--) {
       const h = this.hazards[i];
+      if (h.detonateCooldown && h.detonateCooldown > 0) {
+        h.detonateCooldown = Math.max(0, h.detonateCooldown - dtReal);
+      }
       h.age += h.kind === 'nova_wave' || h.kind === 'frost_burst' ? dtReal : dtWorld;
       if (h.age >= h.maxAge) {
         this.hazards.splice(i, 1);
@@ -3574,7 +3723,7 @@ export class StillpointGame {
               : 0;
           const effCritChance = overclockCrit ? 1 : Math.min(1, this.player.critChance + paintedCrit);
           const smoothCritMult = 1 + effCritChance * (this.player.critMult - 1);
-          const hazSource: WeaponId | 'core' =
+          const hazSource: WeaponId | 'core' | 'env' =
             h.sourceKey ??
             (h.kind === 'crater' || h.kind === 'singularity'
               ? 'void_mortars'
@@ -3648,7 +3797,8 @@ export class StillpointGame {
           l.hitPlayer = true;
           this.damagePlayer(l.damage, 'laser');
           if (this.phase !== 'playing') return;
-        } else if (dist <= p.grazeRadius + l.width * 0.5 && Math.random() < 0.22) {
+        } else if (!l.hitPlayer && !l.grazed && dist <= p.grazeRadius + l.width * 0.5) {
+          l.grazed = true;
           this.registerGraze(p.x, p.y);
           if (this.phase !== 'playing') return;
         }
@@ -3677,7 +3827,16 @@ export class StillpointGame {
           this.playerBullets.splice(i, 1);
           continue;
         }
-        if (!this.player.inStillpoint) {
+        if (this.player.inStillpoint) {
+          // Scythes newly thrown during Stillpoint travel out briefly before hovering in place
+          if (b.stillpointLaunchTimer && b.stillpointLaunchTimer > 0) {
+            const stepDt = Math.min(b.stillpointLaunchTimer, dtReal);
+            b.stillpointLaunchTimer -= stepDt;
+            b.x += b.vx * stepDt;
+            b.y += b.vy * stepDt;
+          }
+        } else {
+          b.stillpointLaunchTimer = 0;
           if (b.age > 0.65) {
             const dx = this.player.x - b.x;
             const dy = this.player.y - b.y;
@@ -3832,15 +3991,17 @@ export class StillpointGame {
         continue;
       }
 
-      // Enemy collision
+      // Enemy collision (includes Void Leviathan tail segments at 65% damage; head stays 100% weakpoint)
       for (const e of enemySnap) {
         if (this.phase !== 'playing') return;
         if (e.hp <= 0 || b.hitSet.has(e.id)) continue;
-        const dx = e.x - b.x;
-        const dy = e.y - b.y;
-        if (dx * dx + dy * dy <= (e.radius + b.radius) ** 2) {
+        const hitScale = getEnemyCircleHitScale(e, b.x, b.y, b.radius);
+        if (hitScale > 0) {
           b.hitSet.add(e.id);
-          let finalDmg = b.damage * (b.kind === 'scythe' || b.kind === 'prism_bolt' ? orbitalBonus : 1);
+          let finalDmg =
+            b.damage *
+            hitScale *
+            (b.kind === 'scythe' || b.kind === 'prism_bolt' ? orbitalBonus : 1);
 
           // Phalanx directional frontal shield check! (Stillpoint & Prism Shards pierce cleanly!)
           if (e.kind === 'aegis_bot' && b.kind !== 'parry_shard' && !this.player.inStillpoint) {
@@ -3955,7 +4116,7 @@ export class StillpointGame {
                 }
               }
             }
-            if (b.kind === 'seeker_mine' && b.evolved && this.playerBullets.length < 180) {
+            if (b.kind === 'seeker_mine' && b.evolved && this.playerBullets.length < MAX_TOTAL_PLAYER_BULLETS) {
               const blastMult = getBlastMult(this.player);
               for (let k = 0; k < 3; k++) {
                 const ang = (k * Math.PI * 2) / 3 + Math.random() * 0.6;
@@ -4005,7 +4166,7 @@ export class StillpointGame {
             b.vx = Math.cos(ang) * spd;
             b.vy = Math.sin(ang) * spd;
 
-            if ((this.player.inStillpoint || b.evolved) && this.playerBullets.length < 180) {
+            if ((this.player.inStillpoint || b.evolved) && this.playerBullets.length < MAX_TOTAL_PLAYER_BULLETS) {
               this.playerBullets.push({
                 id: this.nextEntityId++,
                 kind: 'ricochet',
@@ -4033,7 +4194,7 @@ export class StillpointGame {
           if (
             this.player.modules.includes('ricochet_rig') &&
             !b.banked &&
-            this.playerBullets.length < 180 &&
+            this.playerBullets.length < MAX_TOTAL_PLAYER_BULLETS &&
             b.kind !== 'scythe' &&
             b.kind !== 'ricochet' &&
             b.kind !== 'missile' &&
@@ -4262,7 +4423,7 @@ export class StillpointGame {
 
       const hitDist = hurtR + b.radius * 0.72;
       if (d2 <= hitDist * hitDist) {
-        if (p.invulnTimer > 0) continue;
+        if (p.invulnTimer > 0 || p.hitInvulnTimer > 0) continue;
         this.enemyBullets.splice(i, 1);
         this.damagePlayer(b.damage, 'bullet');
         if (this.phase !== 'playing') return;
@@ -4319,7 +4480,7 @@ export class StillpointGame {
         }
         const tgt = findNearestEnemy(p.x, p.y, this.enemies, 540, true);
         const ang = tgt ? Math.atan2(tgt.y - p.y, tgt.x - p.x) : p.facingAngle;
-        if (this.playerBullets.length < 180) {
+        if (this.playerBullets.length < MAX_TOTAL_PLAYER_BULLETS) {
           this.playerBullets.push({
             id: this.nextEntityId++,
             kind: 'parry_shard',
@@ -4348,7 +4509,7 @@ export class StillpointGame {
         p.valkyrieGrazeCounter = 0;
         const tgt = findNearestEnemy(p.x, p.y, this.enemies, 560, true);
         for (const side of [-1, 1]) {
-          if (this.playerBullets.length >= 180) break;
+          if (this.playerBullets.length >= MAX_TOTAL_PLAYER_BULLETS) break;
           const ang = p.facingAngle + side * 0.9;
           this.playerBullets.push({
             id: this.nextEntityId++,
@@ -4403,6 +4564,7 @@ export class StillpointGame {
           const dist = Math.hypot(dx, dy) || 1;
           if (dist <= blastR + e.radius) {
             this.damageEnemy(e, 60 * levelScale * p.damageMult * p.corePowerMult * blastMult, aura.primary, true);
+            if (this.phase !== 'playing') return;
             if (!e.isBoss && e.hp > 0) {
               e.x += (dx / dist) * 44;
               e.y += (dy / dist) * 44;
@@ -4438,7 +4600,7 @@ export class StillpointGame {
     bridge.haptic('light');
 
     const daggers = p.weapons.find((w) => w.id === 'phase_daggers' && w.evolved);
-    if (daggers && this.playerBullets.length < 180) {
+    if (daggers && this.playerBullets.length < MAX_TOTAL_PLAYER_BULLETS) {
       let planted = 0;
       for (const pb of this.playerBullets) {
         if (pb.kind === 'dagger_planted') planted++;
@@ -4458,6 +4620,18 @@ export class StillpointGame {
       if ((e.x - p.x) ** 2 + (e.y - p.y) ** 2 <= (hurtR + e.radius * 0.8) ** 2) {
         this.damagePlayer(e.isBoss ? 22 : e.isElite ? 17 : 14, 'contact');
         break;
+      }
+      if (e.segments && e.segments.length > 0) {
+        const segR2 = (hurtR + 13) ** 2;
+        let hitSeg = false;
+        for (const seg of e.segments) {
+          if ((seg.x - p.x) ** 2 + (seg.y - p.y) ** 2 <= segR2) {
+            this.damagePlayer(18, 'contact');
+            hitSeg = true;
+            break;
+          }
+        }
+        if (hitSeg) break;
       }
     }
   }
@@ -4545,6 +4719,12 @@ export class StillpointGame {
       return;
     }
 
+    // Bank XP & score BEFORE relic zaps so killing a boss with a pickup zap never drops a merged XP gem!
+    const surgeXpMult = p.surgeTimer > 0 ? 1.2 : 1;
+    p.xp += pk.value * p.xpMult * surgeXpMult;
+    this.stats.score += pk.value * p.surgeTier;
+    sound.playXp();
+
     // Static Harvest relic: XP crystals zap up to 2 nearby enemies with scaling arcs!
     if (p.relics.includes('magnetic_storm')) {
       const arcDmg = 28 * this.getLevelScale() * p.damageMult;
@@ -4578,10 +4758,6 @@ export class StillpointGame {
       }
     }
 
-    const surgeXpMult = p.surgeTimer > 0 ? 1.2 : 1;
-    p.xp += pk.value * p.xpMult * surgeXpMult;
-    this.stats.score += pk.value * p.surgeTier;
-    sound.playXp();
     if (p.xp >= p.xpToNext) {
       p.xp -= p.xpToNext;
       p.level++;
@@ -4603,10 +4779,7 @@ export class StillpointGame {
     this.pendingDraftKind = kind;
     this.phase = 'levelup';
     this.input.setEnabled(false);
-    this.player.inStillpoint = false;
-    this.player.coreActiveThisHold = false;
-    this.player.missileLocks.length = 0;
-    sound.setStillpointBlend(0);
+    this.captureStillpointInterrupt();
     sound.playLevelUp();
     bridge.haptic('medium');
     const choiceCount = this.player.modules.includes('risk_strict') ? 2 : 3;
@@ -4651,7 +4824,7 @@ export class StillpointGame {
     rawDmg: number,
     color: string,
     isCrit = false,
-    sourceKey: WeaponId | 'core' = 'core',
+    sourceKey: WeaponId | 'core' | 'env' = 'core',
     alreadyCrit = false,
     isDot = false
   ): void => {
@@ -4715,10 +4888,11 @@ export class StillpointGame {
     // Unified crit resolution for all non-bullet weapons AND Core bursts (DoTs smooth-scale crit in updateHazards)
     let didCrit = alreadyCrit ? isCrit : false;
     let critScale = 1;
+    const isWeaponSource = sourceKey !== 'core' && sourceKey !== 'env';
     if (!alreadyCrit && !isDot) {
       const effCrit = Math.min(1, p.critChance + paintedCritBonus);
       const rolledCrit =
-        (sourceKey !== 'core' && this.coreId === 'overclock' && p.inStillpoint && p.coreActiveThisHold) ||
+        (isWeaponSource && this.coreId === 'overclock' && p.inStillpoint && p.coreActiveThisHold) ||
         Math.random() < effCrit;
       if (rolledCrit) {
         didCrit = true;
@@ -4732,7 +4906,7 @@ export class StillpointGame {
     // Cold-Start Chamber (1pt Loadout module): first non-DoT weapon hit after leaving slow-mo is a +45% guaranteed crit
     let coldStartHit = false;
     let coldStartMult = 1;
-    if (p.coldStartReady && !isDot && sourceKey !== 'core') {
+    if (p.coldStartReady && !isDot && isWeaponSource) {
       p.coldStartReady = false;
       coldStartHit = true;
       coldStartMult = 1.45 * (didCrit ? 1 : p.critMult);
@@ -4789,9 +4963,9 @@ export class StillpointGame {
       didCrit &&
       !isDot &&
       !this.inPrismSplit &&
-      sourceKey !== 'core' &&
+      isWeaponSource &&
       p.relics.includes('glass_prism') &&
-      this.playerBullets.length < 180
+      this.playerBullets.length < MAX_TOTAL_PLAYER_BULLETS
     ) {
       this.inPrismSplit = true;
       for (let s = 0; s < 2; s++) {
@@ -4919,6 +5093,7 @@ export class StillpointGame {
       if (chain) {
         this.particles.arc(enemy.x, enemy.y, chain.x, chain.y, '#9cf6ff', 2.4, 0.16);
         this.damageEnemy(chain, 46 * this.player.damageMult, '#9cf6ff', false, 'arc_tether');
+        if (this.phase !== 'playing') return;
       }
     }
 
@@ -4927,7 +5102,7 @@ export class StillpointGame {
       const iceNeedles =
         (this.player.modules.includes('cryo_shatter') ? 4 : 0) +
         (this.vesselId === 'glacier' ? 3 : 0);
-      if (iceNeedles > 0 && this.playerBullets.length < 180) {
+      if (iceNeedles > 0 && this.playerBullets.length < MAX_TOTAL_PLAYER_BULLETS) {
         const count = Math.min(5, iceNeedles);
         for (let k = 0; k < count; k++) {
           const ang = (k * Math.PI * 2) / count + Math.random() * 0.4;
@@ -4950,7 +5125,7 @@ export class StillpointGame {
           });
         }
       }
-      // Glacial Core relic: chilled kills shatter in 30% max HP frost AoE!
+      // Glacial Core relic: chilled kills shatter in 30% max HP frost AoE (alreadyCrit=true so death AoE cannot double-crit or self-prime)
       if (this.player.relics.includes('frost_shatter_relic')) {
         const r = 92 * this.player.areaMult * blastMult;
         const burstDmg = Math.min(280, enemy.maxHp * 0.3) * blastMult;
@@ -4958,26 +5133,31 @@ export class StillpointGame {
         for (const other of [...this.enemies]) {
           if (other.id !== enemy.id && other.hp > 0 && Math.hypot(other.x - enemy.x, other.y - enemy.y) <= r + other.radius) {
             other.chillTimer = Math.max(other.chillTimer ?? 0, 2.0);
-            this.damageEnemy(other, burstDmg, '#7ee8ff', true);
+            this.damageEnemy(other, burstDmg, '#7ee8ff', false, 'core', true);
+            if (this.phase !== 'playing') return;
           }
         }
       }
     }
 
-    // Volatile Marks Pick-10 module: killing a crit-primed target blasts nearby foes for 18% max HP!
+    // Volatile Marks Pick-10 module: killing a crit-primed target blasts nearby foes for 18% max HP.
+    // Clear primedTimer first, use true 18% max HP (no inflated early-wave floor), and pass alreadyCrit=true
+    // so the blast cannot roll crits on itself or re-prime neighbors into an infinite chain reaction!
     if (enemy.primedTimer && enemy.primedTimer > 0 && this.player.modules.includes('chain_detonate')) {
+      enemy.primedTimer = 0;
       const r = 104 * this.player.areaMult * blastMult;
-      const blastDmg = Math.min(220, Math.max(24, enemy.maxHp * 0.18)) * blastMult;
+      const blastDmg = Math.min(220, Math.max(4, enemy.maxHp * 0.18)) * blastMult;
       this.particles.ripple(enemy.x, enemy.y, r, 12, '#e05fa8', 0.32);
       this.particles.explode(enemy.x, enemy.y, 1.0, '#e05fa8');
       for (const other of [...this.enemies]) {
         if (other.id !== enemy.id && other.hp > 0 && Math.hypot(other.x - enemy.x, other.y - enemy.y) <= r + other.radius) {
-          this.damageEnemy(other, blastDmg, '#e05fa8', true);
+          this.damageEnemy(other, blastDmg, '#e05fa8', false, 'core', true);
+          if (this.phase !== 'playing') return;
         }
       }
     }
 
-    // Chain Catalyst Core: marked kills chain-detonate & spread marks to survivors!
+    // Chain Catalyst Core: marked kills chain-detonate & spread marks to survivors (alreadyCrit=true prevents double-crit/Volatile-Mark cascade)
     if (enemy.catalystMark && enemy.catalystMark > 0) {
       enemy.catalystMark = 0;
       const r = 118 * this.player.areaMult * blastMult;
@@ -4990,7 +5170,8 @@ export class StillpointGame {
       for (const other of [...this.enemies]) {
         if (other.id !== enemy.id && other.hp > 0 && Math.hypot(other.x - enemy.x, other.y - enemy.y) <= r + other.radius) {
           other.catalystMark = Math.max(other.catalystMark ?? 0, 4.5);
-          this.damageEnemy(other, dmg, '#ff66cc', true);
+          this.damageEnemy(other, dmg, '#ff66cc', false, 'core', true);
+          if (this.phase !== 'playing') return;
         }
       }
     }
@@ -5023,7 +5204,7 @@ export class StillpointGame {
 
     // Volatile Shrapnel relic: slain enemies burst into scaling piercing splinters
     const splinterCount = this.player.relics.includes('volatile_shrapnel') ? 5 : 0;
-    if (splinterCount > 0 && this.playerBullets.length < 180) {
+    if (splinterCount > 0 && this.playerBullets.length < MAX_TOTAL_PLAYER_BULLETS) {
       for (let k = 0; k < splinterCount; k++) {
         const ang = (k * Math.PI * 2) / splinterCount + Math.random() * 0.4;
         this.playerBullets.push({
@@ -5203,6 +5384,7 @@ export class StillpointGame {
         this.save.sectorsCleared.push(this.sectorId);
       }
       const finalStats = this.finalizeMetaProgress(true);
+      this.pendingStillpointExit = null;
       this.player.inStillpoint = false;
       this.player.stillpointBlend = 0;
       this.player.coreActiveThisHold = false;
@@ -5225,13 +5407,13 @@ export class StillpointGame {
     source: 'bullet' | 'contact' | 'laser' | 'meteor' = 'bullet'
   ): void {
     const p = this.player;
-    if (p.invulnTimer > 0) return;
+    if (p.invulnTimer > 0 || p.hitInvulnTimer > 0) return;
     if (source === 'contact') {
       if (p.contactInvulnTimer > 0) return;
       p.contactInvulnTimer = 0.42;
     } else {
-      // Brief post-hit i-frame window so tight spreads / mine flowers never 1-frame insta-delete the player
-      p.invulnTimer = Math.max(p.invulnTimer, 0.22);
+      // Brief post-hit grace window (scaled in Stillpoint like contactInvulnTimer) blocks follow-up bullets & contact hits
+      p.hitInvulnTimer = Math.max(p.hitInvulnTimer, 0.22);
     }
 
     if (this.enclosure.active) this.enclosure.playerHitDuringBoss = true;
@@ -5349,12 +5531,54 @@ export class StillpointGame {
 
   private handleGameOver(): void {
     const finalStats = this.finalizeMetaProgress(false);
+    this.pendingStillpointExit = null;
     this.phase = 'gameover';
     this.input.setEnabled(false);
     this.player.inStillpoint = false;
     sound.setGameState(false, false);
     sound.setStillpointBlend(0);
     this.callbacks.onPhaseChange('gameover', undefined, finalStats);
+  }
+
+  private flushRunProgressForBackground(): void {
+    if (this.phase !== 'playing' && this.phase !== 'paused' && this.phase !== 'levelup') return;
+    if (!this.stats || !this.player) return;
+    // Commit uncommitted mid-run deltas (shards, kills, grazes, run count) so if iOS terminates the
+    // backgrounded WebView, the player never loses progress earned so far. Delta tracking guarantees zero double-count.
+    const deltaShards = Math.max(0, this.stats.shardsEarned - this.metaCommitted.shards);
+    const deltaKills = Math.max(0, this.stats.kills - this.metaCommitted.kills);
+    const deltaGrazes = Math.max(0, this.stats.grazes - this.metaCommitted.grazes);
+    const shouldCountRun = !this.metaCommitted.runCounted && (this.stats.elapsed >= 10 || this.stats.kills > 0);
+    if (deltaShards <= 0 && deltaKills <= 0 && deltaGrazes <= 0 && !shouldCountRun) return;
+
+    this.metaCommitted.shards += deltaShards;
+    this.metaCommitted.kills += deltaKills;
+    this.metaCommitted.grazes += deltaGrazes;
+    this.save.shards += deltaShards;
+    this.save.totalKills += deltaKills;
+    this.save.totalGrazes += deltaGrazes;
+    if (shouldCountRun) {
+      this.save.totalRuns += 1;
+      this.metaCommitted.runCounted = true;
+    }
+    if (this.stats.bestGrazeCombo > this.save.bestSingleParry) {
+      this.save.bestSingleParry = this.stats.bestGrazeCombo;
+    }
+    if (this.stats.elapsed > this.save.bestTimeSec) {
+      this.save.bestTimeSec = Math.floor(this.stats.elapsed);
+    }
+    if (this.stats.score > this.save.bestScore) {
+      this.save.bestScore = this.stats.score;
+    }
+    const prevSecScore = this.save.bestScoreBySector[this.sectorId] ?? 0;
+    if (this.stats.score > prevSecScore) {
+      this.save.bestScoreBySector[this.sectorId] = this.stats.score;
+    }
+    const prevSecTime = this.save.bestTimeBySector[this.sectorId] ?? 0;
+    if (Math.floor(this.stats.elapsed) > prevSecTime) {
+      this.save.bestTimeBySector[this.sectorId] = Math.floor(this.stats.elapsed);
+    }
+    persistMetaSave(this.save);
   }
 
   private finalizeMetaProgress(isVictory: boolean): RunStats {
@@ -5383,9 +5607,9 @@ export class StillpointGame {
     this.stats.skinId = this.skinId;
     this.stats.heatCount = this.save.activeHeat.length;
 
-    const prevBestScore = this.save.bestScore;
-    const prevBestTime = this.save.bestTimeSec;
-    const prevBestGraze = this.save.bestSingleParry;
+    const prevBestScore = Math.min(this.save.bestScore, this.runStartBestScore);
+    const prevBestTime = Math.min(this.save.bestTimeSec, this.runStartBestTime);
+    const prevBestGraze = Math.min(this.save.bestSingleParry, this.runStartBestGraze);
 
     this.save.shards += deltaShards;
     if (!this.metaCommitted.runCounted) {
@@ -5431,7 +5655,10 @@ export class StillpointGame {
     }
 
     persistMetaSave(this.save);
-    bridge.submitLeaderboardScore(this.sectorId, this.stats.score, this.save.bestScore);
+    // R3: If this save was imported from a backup code, never submit the imported bestScore to the overall board;
+    // submit only the score genuinely earned during this on-device run.
+    const overallToSubmit = this.save.skipLeaderboardCatchup ? this.stats.score : this.save.bestScore;
+    bridge.submitLeaderboardScore(this.sectorId, this.stats.score, overallToSubmit);
     this.checkAndToastMilestones();
     return {
       ...this.stats,

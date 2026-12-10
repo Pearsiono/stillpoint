@@ -341,6 +341,18 @@ export function getLoadoutBudget(equipped: ModuleId[]): {
   return { used, capacity, bonus, remaining: capacity - used };
 }
 
+const SHIELD_MODULES: readonly ModuleId[] = ['kinetic_shield', 'emp_shell'];
+
+export function getModuleConflictReason(equipped: ModuleId[], id: ModuleId): string | undefined {
+  if (id === 'blood_pact' && SHIELD_MODULES.some((m) => equipped.includes(m))) {
+    return 'Unequip shield modules first';
+  }
+  if (SHIELD_MODULES.includes(id) && equipped.includes('blood_pact')) {
+    return 'Disabled by Siphon Chassis';
+  }
+  return undefined;
+}
+
 export function canToggleModule(
   equipped: ModuleId[],
   id: ModuleId
@@ -358,6 +370,11 @@ export function canToggleModule(
       }
     }
     return { ok: true };
+  }
+
+  const conflict = getModuleConflictReason(equipped, id);
+  if (conflict) {
+    return { ok: false, reason: conflict };
   }
 
   const b = getLoadoutBudget(equipped);

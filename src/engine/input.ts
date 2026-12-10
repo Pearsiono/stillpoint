@@ -45,6 +45,19 @@ export class InputController {
     return { dx, dy };
   }
 
+  restoreDirectDelta(dx: number, dy: number, maxRadius = 32): void {
+    if (!this.pointerDown || this.controlMode !== 'direct') return;
+    let nx = this.pendingDirectDx + dx;
+    let ny = this.pendingDirectDy + dy;
+    const len = Math.hypot(nx, ny);
+    if (len > maxRadius && len > 0) {
+      nx = (nx / len) * maxRadius;
+      ny = (ny / len) * maxRadius;
+    }
+    this.pendingDirectDx = nx;
+    this.pendingDirectDy = ny;
+  }
+
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
     if (!enabled) {
@@ -81,7 +94,7 @@ export class InputController {
     this.canvas.addEventListener('pointerdown', this.onPointerDown, { passive: false });
     window.addEventListener('pointermove', this.onPointerMove, { passive: false });
     window.addEventListener('pointerup', this.onPointerUp, { passive: false });
-    window.addEventListener('pointercancel', this.onPointerUp, { passive: false });
+    window.addEventListener('pointercancel', this.onPointerCancel, { passive: false });
     this.canvas.addEventListener('lostpointercapture', this.onPointerUp, { passive: false });
     this.canvas.addEventListener('contextmenu', (e) => {
       if (this.enabled) e.preventDefault();
@@ -127,6 +140,8 @@ export class InputController {
     });
   }
 
+  private pointerStartedFromKeyboard = false;
+
   private onPointerDown = (e: PointerEvent): void => {
     this.onFirstGestureCallback?.();
     if (!this.enabled) return;
@@ -141,7 +156,12 @@ export class InputController {
     } catch {
       // Ignore synthetic events without active pointer
     }
-    this.mode = 'touch';
+    // On desktop, a stray mouse click while using keyboard should NOT switch into lift-to-Stillpoint touch mode
+    // unless the user actually drags the mouse past the deadzone.
+    this.pointerStartedFromKeyboard = this.mode === 'keyboard' && e.pointerType === 'mouse';
+    if (!this.pointerStartedFromKeyboard) {
+      this.mode = 'touch';
+    }
     this.activePointerId = e.pointerId;
     this.pointerDown = true;
     this.hasInteracted = true;
@@ -168,6 +188,13 @@ export class InputController {
     }
 
     e.preventDefault();
+    if (this.pointerStartedFromKeyboard) {
+      if (Math.hypot(e.clientX - this.originX, e.clientY - this.originY) <= JOYSTICK_DEADZONE + 3) {
+        return;
+      }
+      this.pointerStartedFromKeyboard = false;
+      this.mode = 'touch';
+    }
     const stepDx = e.clientX - this.lastDirectX;
     const stepDy = e.clientY - this.lastDirectY;
     this.lastDirectX = e.clientX;
@@ -193,6 +220,25 @@ export class InputController {
       const pull = dist - JOYSTICK_MAX_RADIUS * 1.15;
       this.originX += (dx / dist) * pull;
       this.originY += (dy / dist) * pull;
+    }
+  };
+
+  private onPointerCancel = (e: PointerEvent): void => {
+    this.trackedPointers.delete(e.pointerId);
+    if (e.pointerId !== this.activePointerId) return;
+    try {
+      this.canvas.releasePointerCapture?.(e.pointerId);
+    } catch {
+      // Ignore if capture already released
+    }
+    this.pointerDown = false;
+    this.activePointerId = null;
+    this.pointerStartedFromKeyboard = false;
+    this.pendingDirectDx = 0;
+    this.pendingDirectDy = 0;
+    // System gesture interruption (e.g. aborted iOS home swipe) should not count as an intentional Stillpoint lift
+    if (this.enabled && this.mode === 'touch') {
+      this.awaitingTouchAfterResume = true;
     }
   };
 
@@ -229,6 +275,9 @@ export class InputController {
 
     this.pointerDown = false;
     this.activePointerId = null;
+    this.pointerStartedFromKeyboard = false;
+    this.pendingDirectDx = 0;
+    this.pendingDirectDy = 0;
   };
 
   private onKeyDown = (e: KeyboardEvent): void => {

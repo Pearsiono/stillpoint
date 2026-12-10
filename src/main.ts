@@ -1,7 +1,13 @@
 import './styles.css';
 import { sound } from './audio';
 import { bridge } from './bridge';
-import { loadMetaSave, parseMetaSaveJson, persistMetaSave, pickBetterSave } from './data/meta';
+import {
+  grantCrateBoost,
+  loadMetaSave,
+  mergeSaves,
+  parseMetaSaveJson,
+  persistMetaSave
+} from './data/meta';
 import { fetchLiveNews } from './data/news';
 import { StillpointGame } from './engine/game';
 import { HudView } from './ui/hud';
@@ -45,9 +51,10 @@ function bootstrap(): void {
   const applyCloudSaveJson = (cloudJson: string): void => {
     const incoming = parseMetaSaveJson(cloudJson);
     if (!incoming) return;
-    const best = pickBetterSave(save, incoming);
-    if (best === incoming) {
-      game.replaceSave(best);
+    const before = JSON.stringify(save);
+    const merged = mergeSaves(save, incoming);
+    if (JSON.stringify(merged) !== before) {
+      game.replaceSave(merged);
       // Persist locally without bumping savedAt or echoing back to iCloud (prevents 2-device sync loops)
       persistMetaSave(save, { syncCloud: false, touchTimestamp: false });
       overlays.handleExternalSaveReplaced();
@@ -102,6 +109,7 @@ function bootstrap(): void {
         choices,
         level: game.player.level,
         rerolls: game.player.rerolls,
+        canReroll: game.canRerollCurrentDraft,
         draftKind: game.draftKind,
         draftSlots,
         stats,
@@ -126,16 +134,20 @@ function bootstrap(): void {
 
   bridge.onGameCenterChange((ready) => {
     if (ready) {
-      // Retroactively report any milestones & high scores earned offline or before Game Center auth completed
+      // Retroactively report any milestones earned offline or before Game Center auth completed (silently to avoid banner stacks)
       for (const mid of save.claimedMilestones) {
-        bridge.reportAchievement(mid, 100);
+        bridge.reportAchievement(mid, 100, true);
       }
-      if (save.bestScore > 0) {
-        bridge.submitLeaderboardScore(save.selectedSector, save.bestScore, save.bestScore);
-      }
-      for (const [sec, sc] of Object.entries(save.bestScoreBySector)) {
-        if (typeof sc === 'number' && sc > 0) {
-          bridge.submitLeaderboardScore(sec, sc, save.bestScore);
+      if (!save.skipLeaderboardCatchup) {
+        if (save.bestScore > 0) {
+          // bestScore is the best across every sector, so it only ever goes to the overall board.
+          // Sector boards get their own bests from the loop below.
+          bridge.submitLeaderboardScore('overall', save.bestScore);
+        }
+        for (const [sec, sc] of Object.entries(save.bestScoreBySector)) {
+          if (typeof sc === 'number' && sc > 0) {
+            bridge.submitLeaderboardScore(sec, sc, save.bestScore);
+          }
         }
       }
     }
@@ -146,8 +158,21 @@ function bootstrap(): void {
     overlays.refreshExternalState();
   });
 
+  bridge.onLateReward(() => {
+    if (grantCrateBoost(save)) {
+      sound.playLevelUp();
+      bridge.haptic('success');
+      overlays.showToast('Scanner boost granted');
+      overlays.refreshExternalState();
+    }
+  });
+
   bridge.onPrivacyOptionsChange(() => {
     overlays.refreshExternalState();
+  });
+
+  bridge.onCloudQuotaExceeded(() => {
+    overlays.showToast('Save too large for iCloud sync — scrap excess items');
   });
 
   fetchLiveNews(() => {
@@ -160,11 +185,32 @@ function bootstrap(): void {
   document.addEventListener('touchend', unlockAudio, { passive: true });
   document.addEventListener('click', unlockAudio, { passive: true });
 
-  overlays.renderPhase('menu');
+  try {
+    overlays.renderPhase('menu');
+  } catch (err) {
+    // R1: Never reset/wipe the save or bump resetEpoch to iCloud on a transient UI render failure.
+    // Sanitize only the active UI selection pointers in memory and retry safely.
+    console.error('Menu boot render failed; repairing active selection in memory:', err);
+    save.selectedVessel = 'vesper';
+    save.selectedWeapon = 'pulse_lance';
+    save.selectedCore = 'deflector';
+    save.selectedSkin = 'cyanide';
+    save.selectedSector = 'proving';
+    save.equippedCoatingUid = save.coatings[0]?.uid ?? 'starter_factory_issue';
+    save.equippedTrailUid = save.effectItems.find((e) => e.slot === 'trail')?.uid ?? 'starter_trail_ion_ash';
+    save.equippedAuraUid = save.effectItems.find((e) => e.slot === 'aura')?.uid ?? 'starter_aura_steel_ring';
+    try {
+      overlays.renderPhase('menu');
+    } catch (retryErr) {
+      console.error('Menu fallback render also failed:', retryErr);
+      uiRoot.innerHTML =
+        '<div style="padding:24px;color:#ece3d3;font-family:monospace;text-align:center">Menu failed to render. Your save was kept intact — restart the app to retry.</div>';
+    }
+  }
   game.startLoop();
 
   window.addEventListener('keydown', (e) => {
-    if (e.code === 'Escape') {
+    if (e.code === 'Escape' && !e.repeat) {
       if (game.phase === 'playing') game.pauseGame();
       else if (game.phase === 'paused') game.resumeGame();
     }

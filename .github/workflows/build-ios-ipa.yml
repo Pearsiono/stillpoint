@@ -3,6 +3,9 @@ name: Build iOS IPA (Sideloadly)
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '*.md'
   workflow_dispatch:
 
 permissions:
@@ -21,9 +24,10 @@ jobs:
           node-version: '22'
           cache: 'npm'
 
-      - name: Install dependencies & build web bundle
+      - name: Install dependencies, test & build web bundle
         run: |
           npm ci
+          npm test
           npm run build
 
       - name: Bundle WebApp into iOS project
@@ -49,7 +53,7 @@ jobs:
             -configuration Release \
             -sdk iphoneos \
             -derivedDataPath build \
-            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}.${{ github.run_attempt }}" \
             STILLPOINT_APP_STORE_SERVICES=NO \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
@@ -91,8 +95,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v1.0.${{ github.run_number }}"
+          TAG="sideload-v1.0.${{ github.run_number }}-a${{ github.run_attempt }}"
           gh release create "$TAG" ios/STILLPOINT-unsigned.ipa \
+            --target "${{ github.sha }}" \
             --title "STILLPOINT $TAG (iOS Sideloadly IPA)" \
             --notes "Unsigned iOS IPA ready for Sideloadly. Drag \`STILLPOINT-unsigned.ipa\` into Sideloadly, enter your Apple ID, and click Start." \
             --latest

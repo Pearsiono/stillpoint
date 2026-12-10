@@ -70,13 +70,42 @@ function lerpRgb(
   ];
 }
 
-// Render a standalone procedural CS:GO-style pattern swatch (also used for coating tiles & baking onto ships!)
+const PATTERN_REF_SIZE = 192;
+const patternRefCache = new Map<string, HTMLCanvasElement>();
+
+// Render a standalone procedural pattern swatch at a fixed reference resolution so the same seed
+// looks identical in the crate reel (66px), locker (96px), in-game (192px), and inspect view (240px).
 export function renderPatternCanvas(
   finishId: FinishId,
   seed: number,
   floatVal: number,
   size = 160
 ): HTMLCanvasElement {
+  const ref = getOrBuildReferencePattern(finishId, seed, floatVal);
+  if (size === PATTERN_REF_SIZE) return ref;
+  const out = document.createElement('canvas');
+  out.width = size;
+  out.height = size;
+  const octx = out.getContext('2d')!;
+  octx.imageSmoothingEnabled = true;
+  octx.drawImage(ref, 0, 0, size, size);
+  return out;
+}
+
+function getOrBuildReferencePattern(
+  finishId: FinishId,
+  seed: number,
+  floatVal: number
+): HTMLCanvasElement {
+  const cacheKey = `${finishId}:${seed}:${floatVal.toFixed(4)}`;
+  const cached = patternRefCache.get(cacheKey);
+  if (cached) {
+    patternRefCache.delete(cacheKey);
+    patternRefCache.set(cacheKey, cached);
+    return cached;
+  }
+
+  const size = PATTERN_REF_SIZE;
   const c = document.createElement('canvas');
   c.width = size;
   c.height = size;
@@ -95,7 +124,7 @@ export function renderPatternCanvas(
   }
 
   if (finishId === 'case_hardened') {
-    // Iconic CS:GO heat-treated cobalt blue / tarnished gold / purple mottled steel!
+    // Heat-tempered cobalt blue / tarnished gold / violet mottled steel alloy!
     const img = ctx.createImageData(size, size);
     const bluePct = getCaseHardenedBluePct(seed);
     const blueBias = (bluePct - 48) / 110; // shifts blue gem seeds strongly cobalt!
@@ -598,6 +627,11 @@ export function renderPatternCanvas(
   if (floatVal > 0.08) {
     applyWearScratches(ctx, size, seed, floatVal);
   }
+  if (patternRefCache.size >= 220) {
+    const oldest = patternRefCache.keys().next().value;
+    if (oldest) patternRefCache.delete(oldest);
+  }
+  patternRefCache.set(cacheKey, c);
   return c;
 }
 
@@ -651,7 +685,7 @@ function applyWearScratches(
   }
 }
 
-// Bake a rolled CS:GO pattern + float wear directly onto a rendered ship sprite preserving 3D metal shading!
+// Bake a rolled hull pattern + float wear directly onto a rendered ship sprite preserving 3D metal shading!
 export function bakeCoatedShipCanvas(
   baseImg: HTMLImageElement,
   coating: CoatingItem,
@@ -667,7 +701,8 @@ export function bakeCoatedShipCanvas(
     return c;
   }
 
-  const pattern = renderPatternCanvas(coating.finishId, coating.seed, coating.floatVal, size);
+  // Reuse fixed-resolution reference pattern so visual scale matches at every preview size
+  const pattern = getOrBuildReferencePattern(coating.finishId, coating.seed, coating.floatVal);
   const def = FINISHES[coating.finishId];
 
   // Blend pattern onto ship hull while keeping every rivet, shadow & bevel from baseImg!
@@ -701,11 +736,15 @@ export function bakeCoatedShipCanvas(
     ctx.drawImage(pattern, 0, 0, size, size);
   }
 
-  // Extra crisp wear scuffs directly on hull for FT / WW / BS!
+  // Extra crisp wear scuffs directly on hull (scaled from PATTERN_REF_SIZE for size-consistent wear)
   if (coating.floatVal > 0.14) {
+    ctx.save();
     ctx.globalCompositeOperation = 'source-atop';
     ctx.globalAlpha = 1;
-    applyWearScratches(ctx, size, coating.seed + 77, coating.floatVal);
+    const s = size / PATTERN_REF_SIZE;
+    ctx.scale(s, s);
+    applyWearScratches(ctx, PATTERN_REF_SIZE, coating.seed + 77, coating.floatVal);
+    ctx.restore();
   }
   ctx.restore();
 

@@ -88,6 +88,7 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
     private let heavyImpact = UIImpactFeedbackGenerator(style: .heavy)
     private let notifFeedback = UINotificationFeedbackGenerator()
     private let nativeSaveKey = "stillpoint_save_v1"
+    private var didWarnCloudQuota = false
 
     private var adsBootStarted = false
     private var adsSdkStarted = false
@@ -180,6 +181,7 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
     private var isPresentingAd = false
     private var adRetryAttempt = 0
     private var didPauseForGameCenterAuth = false
+    private var pendingGameCenterAuthVC: UIViewController?
 
     deinit {
         NotificationCenter.default.removeObserver(self)
@@ -188,6 +190,7 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
     func onAppBecameActive() {
         guard appStoreServicesEnabled else { return }
         adRetryAttempt = 0
+        presentPendingGameCenterAuthIfReady()
         if adsBootStarted {
             if adsSdkStarted && ConsentInformation.shared.canRequestAds && rewardedAd == nil && !isLoadingAd && !isPresentingAd {
                 loadRewardedAd()
@@ -236,10 +239,12 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
                 if willShowConsent {
                     self.notifyLifecycle("resign")
                 }
+                var formFailed = false
                 do {
                     try await ConsentForm.loadAndPresentIfRequired(from: self)
                 } catch {
-                    // Non-fatal: continue with existing consent state if offline or form unavailable
+                    // Non-fatal: allow retry on next foreground or ad tap if ads still cannot be requested
+                    formFailed = true
                 }
                 if willShowConsent {
                     self.notifyLifecycle("active")
@@ -248,18 +253,30 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
                 self.notifyPrivacyOptionsRequired(
                     ConsentInformation.shared.privacyOptionsRequirementStatus == .required
                 )
+                if formFailed && !ConsentInformation.shared.canRequestAds {
+                    self.adsBootStarted = false
+                    self.presentPendingGameCenterAuthIfReady()
+                    return
+                }
                 self.requestAttThenStartAds()
             }
         }
     }
 
     private func requestAttThenStartAds() {
-        guard ConsentInformation.shared.canRequestAds else { return }
+        guard ConsentInformation.shared.canRequestAds else {
+            self.adsBootStarted = false
+            self.presentPendingGameCenterAuthIfReady()
+            return
+        }
         let proceed = { [weak self] in
             guard let self = self else { return }
             if ConsentInformation.shared.canRequestAds {
                 self.startAdsSdk()
+            } else {
+                self.adsBootStarted = false
             }
+            self.presentPendingGameCenterAuthIfReady()
         }
         if ATTrackingManager.trackingAuthorizationStatus == .notDetermined &&
             UIApplication.shared.applicationState == .active {
@@ -290,9 +307,11 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
             if ConsentInformation.shared.canRequestAds {
                 self.startAdsSdk()
             } else {
+                self.adsBootStarted = false
                 self.rewardedAd = nil
                 self.notifyAdReady(false)
             }
+            self.presentPendingGameCenterAuthIfReady()
         }
     }
 
@@ -315,12 +334,17 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
     }
 
     private func startAdsSdk() {
-        guard ConsentInformation.shared.canRequestAds else { return }
+        guard ConsentInformation.shared.canRequestAds else {
+            adsBootStarted = false
+            return
+        }
         if adsSdkStarted {
             loadRewardedAd()
             return
         }
         adsSdkStarted = true
+        // Cap served ad content to PG to match STILLPOINT's 9+ App Store age rating
+        MobileAds.shared.requestConfiguration.maxAdContentRating = .parentalGuidance
         MobileAds.shared.start { [weak self] _ in
             DispatchQueue.main.async {
                 self?.loadRewardedAd()
@@ -403,6 +427,7 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
         notifyLifecycle("audio_ended")
         deliverAdResult(ok: true, rewarded: earned, reason: earned ? nil : "dismissed")
         loadRewardedAd()
+        presentPendingGameCenterAuthIfReady()
     }
 
     func ad(_ ad: any FullScreenPresentingAd, didFailToPresentFullScreenContentWithError error: Error) {
@@ -414,6 +439,7 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
         notifyLifecycle("audio_ended")
         deliverAdResult(ok: false, rewarded: false, reason: "Ad could not load")
         loadRewardedAd()
+        presentPendingGameCenterAuthIfReady()
     }
 
     private func notifyAdReady(_ ready: Bool) {
@@ -479,7 +505,13 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
     }
 
     @objc private func handleCloudStoreChange(_ notification: Notification) {
-        guard let cloudJson = NSUbiquitousKeyValueStore.default.string(forKey: nativeSaveKey),
+        if let reason = notification.userInfo?[NSUbiquitousKeyValueStoreChangeReasonKey] as? Int,
+           reason == NSUbiquitousKeyValueStoreAccountChange {
+            // Never merge a different Apple ID's iCloud KVS payload into the active local save
+            return
+        }
+        guard appStoreServicesEnabled,
+              let cloudJson = NSUbiquitousKeyValueStore.default.string(forKey: nativeSaveKey),
               !cloudJson.isEmpty else {
             return
         }
@@ -490,22 +522,43 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
         }
     }
 
+    private func presentPendingGameCenterAuthIfReady() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self,
+                  let vc = self.pendingGameCenterAuthVC,
+                  UIApplication.shared.applicationState == .active,
+                  self.presentedViewController == nil,
+                  !self.isPresentingAd else {
+                return
+            }
+            self.pendingGameCenterAuthVC = nil
+            self.didPauseForGameCenterAuth = true
+            self.notifyLifecycle("resign")
+            self.present(vc, animated: true)
+        }
+    }
+
     private func authenticateGameCenter() {
         let player = GKLocalPlayer.local
         player.authenticateHandler = { [weak self] authVC, _ in
             guard let self = self else { return }
             if let vc = authVC {
                 DispatchQueue.main.async {
-                    if self.presentedViewController == nil {
+                    if self.presentedViewController == nil && !self.isPresentingAd {
+                        self.pendingGameCenterAuthVC = nil
                         self.didPauseForGameCenterAuth = true
                         self.notifyLifecycle("resign")
                         self.present(vc, animated: true)
+                    } else {
+                        // Hold the Game Center sign-in sheet until the active modal/consent form dismisses
+                        self.pendingGameCenterAuthVC = vc
                     }
                 }
                 return
             }
             let ready = player.isAuthenticated
             DispatchQueue.main.async {
+                self.pendingGameCenterAuthVC = nil
                 if self.didPauseForGameCenterAuth {
                     self.didPauseForGameCenterAuth = false
                     self.notifyLifecycle("active")
@@ -554,8 +607,21 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
             UserDefaults.standard.set(value, forKey: key)
             let shouldSyncCloud = (dict["syncCloud"] as? Bool) ?? true
             if appStoreServicesEnabled && shouldSyncCloud {
-                NSUbiquitousKeyValueStore.default.set(value, forKey: key)
-                NSUbiquitousKeyValueStore.default.synchronize()
+                // iCloud KVS enforces a 1 MB per-key & total quota; stay safely under 920 KB while always persisting locally
+                if value.utf8.count <= 920_000 {
+                    didWarnCloudQuota = false
+                    NSUbiquitousKeyValueStore.default.set(value, forKey: key)
+                    NSUbiquitousKeyValueStore.default.synchronize()
+                } else {
+                    NSLog("[STILLPOINT] Save payload (%d bytes) exceeds iCloud KVS limit; skipping cloud sync", value.utf8.count)
+                    if !didWarnCloudQuota {
+                        didWarnCloudQuota = true
+                        DispatchQueue.main.async { [weak self] in
+                            let js = "window.__stillpointOnCloudQuotaExceeded && window.__stillpointOnCloudQuotaExceeded();"
+                            self?.webView?.evaluateJavaScript(js, completionHandler: nil)
+                        }
+                    }
+                }
             }
             return
         }
@@ -589,9 +655,10 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
             } else if action == "reportAchievement",
                       let achId = dict["achievementId"] as? String,
                       let pctNum = dict["percent"] as? NSNumber {
+                let silent = (dict["silent"] as? Bool) ?? false
                 let ach = GKAchievement(identifier: achId)
                 ach.percentComplete = max(0, min(100, pctNum.doubleValue))
-                ach.showsCompletionBanner = true
+                ach.showsCompletionBanner = !silent
                 GKAchievement.report([ach]) { _ in }
             } else if action == "showLeaderboards" {
                 DispatchQueue.main.async { [weak self] in
@@ -605,7 +672,9 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
     }
 
     func gameCenterViewControllerDidFinish(_ gameCenterViewController: GKGameCenterViewController) {
-        gameCenterViewController.dismiss(animated: true)
+        gameCenterViewController.dismiss(animated: true) { [weak self] in
+            self?.presentPendingGameCenterAuthIfReady()
+        }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

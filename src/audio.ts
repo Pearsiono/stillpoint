@@ -179,12 +179,14 @@ export class SoundEngine {
   private phraseCount = 0;
   private inGame = false;
   private inBoss = false;
-  private sectorId: SectorId = 'drift';
-  private stillpointBlend = -1;
+  private sectorId: SectorId = 'proving';
+  private stillpointBlend = 0;
+  private filterAppliedBlend = -1;
   private lifecycleSuspended = false;
   private lastXpAt = 0;
   private xpStreak = 0;
   private lastGrazeAt = 0;
+  private lastCoreBurstAt = 0;
 
   private canPlaySfx(): boolean {
     return Boolean(this.ctx && this.sfxGain && this.sfxEnabled && this.ctx.state === 'running');
@@ -211,7 +213,19 @@ export class SoundEngine {
 
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = 0.78;
-      this.masterGain.connect(this.ctx.destination);
+      // Soft master limiter prevents harsh digital clipping during dense Chain Catalyst / multi-burst frames
+      if (typeof this.ctx.createDynamicsCompressor === 'function') {
+        const limiter = this.ctx.createDynamicsCompressor();
+        limiter.threshold.value = -12;
+        limiter.knee.value = 10;
+        limiter.ratio.value = 10;
+        limiter.attack.value = 0.003;
+        limiter.release.value = 0.12;
+        this.masterGain.connect(limiter);
+        limiter.connect(this.ctx.destination);
+      } else {
+        this.masterGain.connect(this.ctx.destination);
+      }
 
       this.musicFilter = this.ctx.createBiquadFilter();
       this.musicFilter.type = 'lowpass';
@@ -246,11 +260,17 @@ export class SoundEngine {
       this.noiseBuffer = nb;
     }
 
-    if (this.lifecycleSuspended) return;
+    // If iOS dropped an audio_ended event while the app is visible, a user tap clears the stale suspend flag
+    if (this.lifecycleSuspended) {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      this.lifecycleSuspended = false;
+    }
 
     // Resume from both 'suspended' and iOS WebKit's 'interrupted' state + silent buffer kick for WKWebView
     if ((this.ctx.state as string) !== 'running' && this.ctx.state !== 'closed') {
-      this.ctx.resume().catch(() => {});
+      this.ctx.resume().then(() => {
+        this.applyStillpointFilter(true);
+      }).catch(() => {});
       try {
         const silent = this.ctx.createBuffer(1, 1, this.ctx.sampleRate);
         const src = this.ctx.createBufferSource();
@@ -268,8 +288,11 @@ export class SoundEngine {
       this.unlocked = true;
       this.setSector(this.sectorId);
       if (this.musicEnabled) this.startSequencer();
+    } else if (this.musicEnabled) {
+      this.startSequencer();
     }
     this.syncGains();
+    this.applyStillpointFilter(true);
   }
 
   setSuspended(hidden: boolean): void {
@@ -283,7 +306,11 @@ export class SoundEngine {
     } else if (this.unlocked && this.ctx.state !== 'closed') {
       this.nextStepTime = 0;
       if ((this.ctx.state as string) !== 'running') {
-        this.ctx.resume().catch(() => {});
+        this.ctx.resume().then(() => {
+          this.applyStillpointFilter(true);
+        }).catch(() => {});
+      } else {
+        this.applyStillpointFilter(true);
       }
       if (this.musicEnabled) this.startSequencer();
     }
@@ -305,10 +332,16 @@ export class SoundEngine {
   }
 
   setStillpointBlend(blend: number): void {
-    const clamped = Math.max(0, Math.min(1, blend));
-    if (this.stillpointBlend >= 0 && Math.abs(clamped - this.stillpointBlend) < 0.002) return;
-    this.stillpointBlend = clamped;
+    this.stillpointBlend = Math.max(0, Math.min(1, blend));
+    this.applyStillpointFilter(false);
+  }
+
+  private applyStillpointFilter(force: boolean): void {
     if (!this.ctx || !this.musicFilter || this.ctx.state !== 'running') return;
+    if (!force && this.filterAppliedBlend >= 0 && Math.abs(this.stillpointBlend - this.filterAppliedBlend) < 0.002) {
+      return;
+    }
+    this.filterAppliedBlend = this.stillpointBlend;
     const now = this.ctx.currentTime;
     const targetFreq = 7400 * Math.pow(0.048, this.stillpointBlend);
     const targetQ = 1.2 + this.stillpointBlend * 2.6;
@@ -668,6 +701,9 @@ export class SoundEngine {
   playCoreBurst(intensity: number, isHeavy: boolean): void {
     if (!this.canPlaySfx()) return;
     if (!this.ctx || !this.sfxGain) return;
+    const t = performance.now();
+    if (t - this.lastCoreBurstAt < 55) return;
+    this.lastCoreBurstAt = t;
     const now = this.ctx.currentTime;
     const baseIdx = Math.min(PENTATONIC_HZ.length - 3, 2 + Math.min(5, Math.floor(intensity / 2)));
     const chord = isHeavy

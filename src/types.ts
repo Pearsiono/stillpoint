@@ -57,7 +57,7 @@ export type HeatId = 'swarm' | 'hyper_fire' | 'ironclad' | 'fragile' | 'cursed_v
 
 export type CoatingRarity = 'milspec' | 'restricted' | 'classified' | 'covert' | 'contraband';
 
-export type WearGrade = 'FN' | 'MW' | 'FT' | 'WW' | 'BS';
+export type WearGrade = 'PR' | 'CL' | 'FR' | 'WT' | 'SC';
 
 export type FinishId =
   | 'factory_issue'
@@ -371,6 +371,19 @@ export interface MilestoneDef {
 
 export type ControlMode = 'joystick' | 'direct';
 
+export interface CurrencyLedgerEntry {
+  se: number; // shards earned
+  ss: number; // shards spent
+  ke: number; // salvage keys earned
+  ks: number; // salvage keys spent
+  ce: number; // classified keys earned
+  cs: number; // classified keys spent
+  sce: number; // salvage crates earned
+  scs: number; // salvage crates spent
+  rce: number; // classified crates earned
+  rcs: number; // classified crates spent
+}
+
 export interface MetaSave {
   shards: number;
   keys: number;
@@ -424,6 +437,12 @@ export interface MetaSave {
   adBoostsUsedToday: number;
   adBoostDayKey: string;
   savedAt: number;
+  resetEpoch?: number;
+  saveLineageId?: string;
+  saveRevision?: number;
+  deletedUids?: string[];
+  currencyLedger?: Record<string, CurrencyLedgerEntry>;
+  skipLeaderboardCatchup?: boolean;
   settings: {
     music: boolean;
     sfx: boolean;
@@ -486,6 +505,7 @@ export interface UpgradeChoice {
 
 export interface HoloDecoy {
   id: number;
+  mountIdx: number;
   x: number;
   y: number;
   vx: number;
@@ -536,6 +556,7 @@ export interface EquipmentRuntimeState {
   jammerPulsePhase: number;
   aegisMounts: [AegisMountState, AegisMountState];
   decoyCooldowns: [number, number];
+  welderOrbitAngle: number;
   welders: [WelderMountState, WelderMountState];
 }
 
@@ -606,6 +627,7 @@ export interface PlayerState {
   shieldRegenTimer: number;
   shieldHitDelay: number;
   invulnTimer: number;
+  hitInvulnTimer: number;
   contactInvulnTimer: number;
   hitSfxCooldown: number;
   hitFlash: number;
@@ -662,6 +684,7 @@ export interface PlayerState {
   curses: DraftCurseId[];
   equipState: EquipmentRuntimeState;
   trail: Array<{ x: number; y: number; alpha: number }>;
+  trailSampleTimer: number;
   distanceMovedSinceDagger: number;
   distanceMovedSinceMine: number;
   momentumMoveTime: number;
@@ -737,6 +760,8 @@ export interface Enemy {
   xpValue: number;
   scoreValue: number;
   isElite: boolean;
+  elitePattern?: 0 | 1 | 2;
+  eliteLabel?: string;
   isBoss: boolean;
   fireTimer: number;
   stateTimer: number;
@@ -760,6 +785,9 @@ export interface Enemy {
   accent: string;
   bossName?: string;
   segments?: Array<{ x: number; y: number }>;
+  movePhase?: number;
+  movePhaseX?: number;
+  movePhaseY?: number;
 }
 
 export type EnemyBulletKind = 'orb' | 'needle' | 'diamond' | 'heavy_orb';
@@ -816,9 +844,10 @@ export interface PlayerBullet {
   blastRadius?: number;
   spinAngle?: number;
   hitResetTimer?: number;
+  stillpointLaunchTimer?: number;
   returnPhase?: boolean;
   banked?: boolean;
-  sourceKey?: WeaponId | 'core';
+  sourceKey?: WeaponId | 'core' | 'env';
 }
 
 export interface RailPylon {
@@ -846,7 +875,8 @@ export interface HazardZone {
   collapsed: boolean;
   evolved: boolean;
   pullStrength: number;
-  sourceKey?: WeaponId | 'core';
+  detonateCooldown?: number;
+  sourceKey?: WeaponId | 'core' | 'env';
 }
 
 export interface WorldNode {
@@ -878,6 +908,7 @@ export interface LaserBeam {
   isTelegraph?: boolean;
   damage?: number;
   hitPlayer?: boolean;
+  grazed?: boolean;
 }
 
 export interface Pickup {
@@ -965,6 +996,7 @@ export interface SectorRailSweep {
   maxTimer: number;
   dir: 1 | -1;
   hitPlayer: boolean;
+  grazed?: boolean;
 }
 
 export interface SectorMagmaGrate {

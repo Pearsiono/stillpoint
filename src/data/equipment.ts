@@ -69,9 +69,9 @@ export const EQUIPMENT: Record<EquipmentId, EquipmentDef> = {
     shortDesc: 'Periodically deploys a ship hologram that draws enemy fire & soaks shots',
     stillpointShort: 'Persists longer in slow-mo',
     levelNotes: [
-      'Deploys every 11.5s for 3.8s, draws aim & soaks up to 8 shots',
-      'Deploys every 9.5s for 4.6s, draws aim & soaks up to 12 shots',
-      'Deploys every 7.8s for 5.4s, soaks 16 shots & stuns nearby foes on expire'
+      'Draws aim & soaks up to 8 shots for 3.8s (11.5s recharge after expiry)',
+      'Draws aim & soaks up to 12 shots for 4.6s (9.5s recharge after expiry)',
+      'Soaks 16 shots for 5.4s & stuns nearby foes on expire (7.8s recharge)'
     ],
     maxLevel: 3
   },
@@ -138,6 +138,7 @@ export function createInitialEquipmentState(): EquipmentRuntimeState {
       }
     ],
     decoyCooldowns: [2.5, 4.5],
+    welderOrbitAngle: 0.7,
     welders: [
       {
         x: 0,
@@ -326,4 +327,21 @@ export function generateDropPodChoices(player: PlayerState, count = 3): UpgradeC
   }
 
   return selected;
+}
+
+export function canRerollDropPodChoices(player: PlayerState, count = 3): boolean {
+  let distinctOptions = 0;
+  const seenUpgradeKeys = new Set<string>();
+  for (const owned of player.equipment) {
+    const def = EQUIPMENT[owned.id];
+    if (owned.level >= def.maxLevel) continue;
+    const key = `${owned.id}:${owned.level}`;
+    if (seenUpgradeKeys.has(key)) continue;
+    seenUpgradeKeys.add(key);
+    distinctOptions++;
+  }
+  if (player.equipment.length < MAX_EQUIPMENT_SLOTS) {
+    distinctOptions += EQUIPMENT_ORDER.length;
+  }
+  return distinctOptions > count;
 }

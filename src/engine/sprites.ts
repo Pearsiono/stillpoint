@@ -23,7 +23,10 @@ export type SpriteKey =
   | 'glow_magenta'
   | 'glow_coral'
   | 'glow_gold'
-  | 'glow_emerald';
+  | 'glow_emerald'
+  | 'fx_smoke_puff'
+  | 'fx_acid_glob'
+  | 'elite_skull';
 
 export type RuinPropKey = 'slab' | 'girder' | 'gear' | 'pillar' | 'hazard_plate';
 
@@ -75,6 +78,9 @@ class SpriteBank {
   private shadowCache = new Map<string, HTMLCanvasElement>();
   private skinShipCache = new Map<string, HTMLCanvasElement>();
   private coatingShipCache = new Map<string, HTMLCanvasElement>();
+  private coatingThumbCache = new Map<string, HTMLCanvasElement>();
+  private eliteEnemyCache = new Map<string, HTMLCanvasElement>();
+  private dynamicFxSprites = new Map<string, HTMLCanvasElement>();
   private onArtLoadedCallbacks: Array<() => void> = [];
   private initialized = false;
 
@@ -214,6 +220,9 @@ class SpriteBank {
     this.bank.set('glow_coral', this.makeGlow(128, 'rgba(255,82,66,0.58)', 'rgba(180,20,20,0)'));
     this.bank.set('glow_gold', this.makeGlow(128, 'rgba(229,179,76,0.62)', 'rgba(180,100,20,0)'));
     this.bank.set('glow_emerald', this.makeGlow(128, 'rgba(142,224,108,0.56)', 'rgba(40,140,60,0)'));
+    this.bank.set('fx_smoke_puff', this.makeSmokePuff(64));
+    this.bank.set('fx_acid_glob', this.makeAcidGlob(48));
+    this.bank.set('elite_skull', this.makeEliteSkull(32));
 
     // Biome tiles & grounded ruin props
     this.biomeTiles.set('proving', this.makeBiomeTile('proving'));
@@ -272,21 +281,236 @@ class SpriteBank {
     if (coating.finishId === 'factory_issue') return baseImg;
 
     const cacheKey = `${vesselId}:${coating.finishId}:${coating.seed}:${coating.floatVal.toFixed(4)}:${size}`;
-    const existing = this.coatingShipCache.get(cacheKey);
+    const isThumb = size <= 112;
+    const cache = isThumb ? this.coatingThumbCache : this.coatingShipCache;
+    const maxEntries = isThumb ? 420 : 90;
+    const existing = cache.get(cacheKey);
     if (existing) {
       // Refresh LRU position so active locker thumbnails never evict on repeated taps
-      this.coatingShipCache.delete(cacheKey);
-      this.coatingShipCache.set(cacheKey, existing);
+      cache.delete(cacheKey);
+      cache.set(cacheKey, existing);
       return existing;
     }
 
     const baked = bakeCoatedShipCanvas(baseImg, coating, size);
-    if (this.coatingShipCache.size >= 180) {
-      const oldest = this.coatingShipCache.keys().next().value;
-      if (oldest) this.coatingShipCache.delete(oldest);
+    if (cache.size >= maxEntries) {
+      const oldest = cache.keys().next().value;
+      if (oldest) cache.delete(oldest);
     }
-    this.coatingShipCache.set(cacheKey, baked);
+    cache.set(cacheKey, baked);
     return baked;
+  }
+
+  /** Pre-baked directional bullet & trail sprites cached by color so dense combat never allocates per-frame gradients. */
+  getRicochetSprite(color: string): HTMLCanvasElement {
+    const key = `ric:${color}`;
+    const hit = this.dynamicFxSprites.get(key);
+    if (hit) return hit;
+    const c = document.createElement('canvas');
+    c.width = 48;
+    c.height = 16;
+    const ctx = c.getContext('2d')!;
+    const cx = 32;
+    const cy = 8;
+    const wake = ctx.createLinearGradient(cx - 26, cy, cx + 10, cy);
+    wake.addColorStop(0, 'rgba(92, 232, 224, 0)');
+    wake.addColorStop(0.55, color);
+    wake.addColorStop(1, '#ffffff');
+    ctx.strokeStyle = wake;
+    ctx.lineWidth = 3.0;
+    ctx.beginPath();
+    ctx.moveTo(cx - 26, cy);
+    ctx.lineTo(cx + 10, cy);
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(cx + 11, cy);
+    ctx.lineTo(cx + 1, cy - 2.2);
+    ctx.lineTo(cx - 7, cy);
+    ctx.lineTo(cx + 1, cy + 2.2);
+    ctx.closePath();
+    ctx.fill();
+    this.dynamicFxSprites.set(key, c);
+    return c;
+  }
+
+  getFrostShrapnelSprite(color: string): HTMLCanvasElement {
+    const key = `frs:${color}`;
+    const hit = this.dynamicFxSprites.get(key);
+    if (hit) return hit;
+    const c = document.createElement('canvas');
+    c.width = 40;
+    c.height = 16;
+    const ctx = c.getContext('2d')!;
+    const cx = 24;
+    const cy = 8;
+    const streak = ctx.createLinearGradient(cx - 19, cy, cx + 8, cy);
+    streak.addColorStop(0, 'rgba(92, 232, 255, 0)');
+    streak.addColorStop(0.65, color);
+    streak.addColorStop(1, '#ffffff');
+    ctx.strokeStyle = streak;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(cx - 19, cy);
+    ctx.lineTo(cx + 7, cy);
+    ctx.stroke();
+
+    ctx.fillStyle = color;
+    ctx.strokeStyle = '#07222c';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(cx + 11, cy);
+    ctx.lineTo(cx + 1, cy - 3.2);
+    ctx.lineTo(cx - 9, cy);
+    ctx.lineTo(cx + 1, cy + 3.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(cx + 8.5, cy);
+    ctx.lineTo(cx + 1.5, cy - 1.2);
+    ctx.lineTo(cx - 4, cy);
+    ctx.lineTo(cx + 1.5, cy + 1.2);
+    ctx.closePath();
+    ctx.fill();
+    this.dynamicFxSprites.set(key, c);
+    return c;
+  }
+
+  getDaggerTrailSprite(evolved: boolean): HTMLCanvasElement {
+    const key = evolved ? 'dag:evo' : 'dag:std';
+    const hit = this.dynamicFxSprites.get(key);
+    if (hit) return hit;
+    const c = document.createElement('canvas');
+    c.width = 28;
+    c.height = 10;
+    const ctx = c.getContext('2d')!;
+    const streak = ctx.createLinearGradient(2, 5, 26, 5);
+    streak.addColorStop(0, 'rgba(255, 102, 229, 0)');
+    streak.addColorStop(1, evolved ? '#f6c453' : '#ff66e5');
+    ctx.strokeStyle = streak;
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(2, 5);
+    ctx.lineTo(22, 5);
+    ctx.stroke();
+    this.dynamicFxSprites.set(key, c);
+    return c;
+  }
+
+  private makeSmokePuff(size: number): HTMLCanvasElement {
+    const [c, ctx] = this.createCanvas(size);
+    const half = size / 2;
+    const g = ctx.createRadialGradient(half, half, 0.5, half, half, half);
+    g.addColorStop(0, 'rgba(42, 39, 36, 0.68)');
+    g.addColorStop(0.6, 'rgba(30, 28, 26, 0.36)');
+    g.addColorStop(1, 'rgba(20, 18, 18, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+    return c;
+  }
+
+  private makeAcidGlob(size: number): HTMLCanvasElement {
+    const [c, ctx] = this.createCanvas(size);
+    const half = size / 2;
+    const r = size * 0.36;
+    const g = ctx.createRadialGradient(half + r * 0.15, half, 0.5, half, half, r * 1.25);
+    g.addColorStop(0, '#ecffe0');
+    g.addColorStop(0.45, '#76d94c');
+    g.addColorStop(0.85, 'rgba(42, 108, 24, 0.65)');
+    g.addColorStop(1, 'rgba(20, 60, 12, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(half, half, r * 1.3, r * 0.85, 0, 0, Math.PI * 2);
+    ctx.fill();
+    return c;
+  }
+
+  private makeEliteSkull(size: number): HTMLCanvasElement {
+    const [c, ctx] = this.createCanvas(size);
+    const s = size / 32;
+    ctx.save();
+    ctx.scale(s, s);
+
+    // Dark obsidian backing badge for contrast over any terrain or projectile
+    ctx.fillStyle = 'rgba(12, 10, 8, 0.94)';
+    ctx.strokeStyle = '#f2be4a';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.arc(16, 16, 14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Cranium dome + cheekbones + jaw silhouette
+    const craniumGrad = ctx.createLinearGradient(16, 5, 16, 26);
+    craniumGrad.addColorStop(0, '#fff4cf');
+    craniumGrad.addColorStop(0.65, '#f0be4a');
+    craniumGrad.addColorStop(1, '#c98824');
+    ctx.fillStyle = craniumGrad;
+    ctx.strokeStyle = '#1b1208';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(8.2, 17.5);
+    ctx.bezierCurveTo(6.6, 10.4, 10.6, 6.2, 16, 6.2);
+    ctx.bezierCurveTo(21.4, 6.2, 25.4, 10.4, 23.8, 17.5);
+    ctx.lineTo(21.6, 20.4);
+    ctx.lineTo(20.6, 25.2);
+    ctx.lineTo(11.4, 25.2);
+    ctx.lineTo(10.4, 20.4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Angry slanted eye sockets
+    ctx.fillStyle = '#18100a';
+    ctx.beginPath();
+    ctx.moveTo(10.0, 14.2);
+    ctx.lineTo(14.5, 15.6);
+    ctx.lineTo(13.4, 18.4);
+    ctx.lineTo(10.2, 17.6);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(22.0, 14.2);
+    ctx.lineTo(17.5, 15.6);
+    ctx.lineTo(18.6, 18.4);
+    ctx.lineTo(21.8, 17.6);
+    ctx.closePath();
+    ctx.fill();
+
+    // Glowing crimson eye pinpoints
+    ctx.fillStyle = '#ff4b3a';
+    ctx.beginPath();
+    ctx.arc(12.2, 16.3, 1.05, 0, Math.PI * 2);
+    ctx.arc(19.8, 16.3, 1.05, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Nasal cavity triangle
+    ctx.fillStyle = '#18100a';
+    ctx.beginPath();
+    ctx.moveTo(16, 18.2);
+    ctx.lineTo(14.7, 20.8);
+    ctx.lineTo(17.3, 20.8);
+    ctx.closePath();
+    ctx.fill();
+
+    // Jaw teeth slots
+    ctx.strokeStyle = '#18100a';
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(13.6, 22.4);
+    ctx.lineTo(13.6, 25.2);
+    ctx.moveTo(16, 22.4);
+    ctx.lineTo(16, 25.2);
+    ctx.moveTo(18.4, 22.4);
+    ctx.lineTo(18.4, 25.2);
+    ctx.stroke();
+
+    ctx.restore();
+    return c;
   }
 
   getPaintedBiomeTile(sector: SectorId): HTMLImageElement | null {
@@ -367,6 +591,149 @@ class SpriteBank {
     const key = ENEMY_ART_MAP[kind];
     if (!key || !this.artReady.has(key)) return null;
     return this.artImages.get(key) ?? null;
+  }
+
+  /**
+   * Returns a cached Elite Commander skin variant of an enemy's sprite:
+   * forged-gold silhouette rim + luminance-preserving obsidian/crimson/gold war-paint pattern.
+   * Variants: 0 = Gilded Hazard Stripes, 1 = Crimson Ace Chevrons, 2 = Apex Splinter Camo.
+   */
+  getEliteEnemyArt(kind: EnemyKind, variant: 0 | 1 | 2 = 0): HTMLCanvasElement | HTMLImageElement | null {
+    if (!this.initialized) this.init();
+    const baseKey = ENEMY_ART_MAP[kind];
+    if (!baseKey || !this.artReady.has(baseKey)) return null;
+    const baseImg = this.artImages.get(baseKey);
+    if (!baseImg) return null;
+
+    const v = ((variant % 3) + 3) % 3;
+    const cacheKey = `${kind}:${v}`;
+    const existing = this.eliteEnemyCache.get(cacheKey);
+    if (existing) return existing;
+
+    const S = 144;
+    const pad = 4;
+    const drawS = S - pad * 2;
+    const [out, outCtx] = this.createCanvas(S);
+
+    // 1. Solid gold silhouette mask for crisp forged-gold hull rim
+    const [rim, rimCtx] = this.createCanvas(S);
+    rimCtx.drawImage(baseImg, pad, pad, drawS, drawS);
+    rimCtx.globalCompositeOperation = 'source-in';
+    rimCtx.fillStyle = v === 1 ? '#ff7b3b' : '#f5c542';
+    rimCtx.fillRect(0, 0, S, S);
+
+    const rimDirs: Array<[number, number]> = [
+      [-2.5, 0], [2.5, 0], [0, -2.5], [0, 2.5],
+      [-1.8, -1.8], [1.8, -1.8], [-1.8, 1.8], [1.8, 1.8]
+    ];
+    for (const [ox, oy] of rimDirs) {
+      outCtx.drawImage(rim, ox, oy);
+    }
+
+    // Thin dark metallic recess between gold rim and painted armor
+    const [darkRim, darkRimCtx] = this.createCanvas(S);
+    darkRimCtx.drawImage(baseImg, pad, pad, drawS, drawS);
+    darkRimCtx.globalCompositeOperation = 'source-in';
+    darkRimCtx.fillStyle = 'rgba(14, 10, 8, 0.85)';
+    darkRimCtx.fillRect(0, 0, S, S);
+    for (const [ox, oy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+      outCtx.drawImage(darkRim, ox, oy);
+    }
+
+    // 2. Bake Commander War-Paint directly onto the enemy's painted chassis
+    const [hull, hCtx] = this.createCanvas(S);
+    hCtx.drawImage(baseImg, pad, pad, drawS, drawS);
+
+    hCtx.save();
+    hCtx.globalCompositeOperation = 'source-atop';
+
+    // Dark anodized gunmetal/crimson-obsidian armor base grade
+    hCtx.globalCompositeOperation = 'multiply';
+    hCtx.fillStyle = v === 1 ? 'rgba(175, 118, 118, 0.82)' : 'rgba(155, 148, 142, 0.84)';
+    hCtx.fillRect(0, 0, S, S);
+
+    // Distinct identifiable war-paint pattern masked strictly inside hull silhouette
+    hCtx.globalCompositeOperation = 'source-atop';
+    if (v === 0) {
+      // Pattern 0: Industrial Gilded Hazard Stripes + Crimson Pin-Lines
+      hCtx.save();
+      hCtx.translate(S / 2, S / 2);
+      hCtx.rotate(-0.62);
+      for (let x = -S; x < S; x += 24) {
+        hCtx.fillStyle = 'rgba(248, 198, 66, 0.52)';
+        hCtx.fillRect(x, -S, 10, S * 2);
+        hCtx.fillStyle = 'rgba(16, 12, 10, 0.44)';
+        hCtx.fillRect(x + 10, -S, 11, S * 2);
+        hCtx.fillStyle = 'rgba(235, 58, 52, 0.58)';
+        hCtx.fillRect(x + 21, -S, 3, S * 2);
+      }
+      hCtx.restore();
+    } else if (v === 1) {
+      // Pattern 1: Crimson Ace Wing Plates + Bold Forward Gold V-Chevrons
+      hCtx.fillStyle = 'rgba(218, 38, 50, 0.42)';
+      hCtx.fillRect(0, 0, S * 0.34, S);
+      hCtx.fillRect(S * 0.66, 0, S * 0.34, S);
+
+      // Center obsidian racing band
+      hCtx.fillStyle = 'rgba(16, 12, 12, 0.45)';
+      hCtx.fillRect(S * 0.38, 0, S * 0.24, S);
+
+      // Twin crisp golden tactical V-chevrons pointing toward nose (top of sprite)
+      hCtx.strokeStyle = 'rgba(255, 214, 96, 0.82)';
+      hCtx.lineWidth = 7;
+      hCtx.lineJoin = 'miter';
+      for (const yOff of [42, 74, 106]) {
+        hCtx.beginPath();
+        hCtx.moveTo(S * 0.16, yOff + 22);
+        hCtx.lineTo(S * 0.5, yOff - 6);
+        hCtx.lineTo(S * 0.84, yOff + 22);
+        hCtx.stroke();
+      }
+    } else {
+      // Pattern 2: Apex Tactical Splinter / Dazzle Camo (Gold, Crimson & Obsidian shards)
+      const poly = (pts: Array<[number, number]>, color: string) => {
+        hCtx.fillStyle = color;
+        hCtx.beginPath();
+        pts.forEach(([px, py], i) => {
+          if (i === 0) hCtx.moveTo(px * S, py * S);
+          else hCtx.lineTo(px * S, py * S);
+        });
+        hCtx.closePath();
+        hCtx.fill();
+      };
+      poly([[0, 0.12], [0.58, 0.0], [0.42, 0.42], [0.0, 0.46]], 'rgba(246, 192, 64, 0.48)');
+      poly([[0.54, 0.08], [1.0, 0.22], [0.88, 0.58], [0.44, 0.44]], 'rgba(18, 14, 16, 0.48)');
+      poly([[0.06, 0.48], [0.52, 0.38], [0.64, 0.78], [0.18, 0.92]], 'rgba(222, 42, 62, 0.48)');
+      poly([[0.56, 0.52], [1.0, 0.46], [1.0, 0.86], [0.48, 0.94]], 'rgba(246, 196, 68, 0.48)');
+      // Crisp bright gold fracture seam lines
+      hCtx.strokeStyle = 'rgba(255, 232, 145, 0.72)';
+      hCtx.lineWidth = 2.4;
+      hCtx.beginPath();
+      hCtx.moveTo(0, 0.46 * S);
+      hCtx.lineTo(0.52 * S, 0.38 * S);
+      hCtx.lineTo(1.0 * S, 0.46 * S);
+      hCtx.moveTo(0.42 * S, 0.42 * S);
+      hCtx.lineTo(0.58 * S, 0.0);
+      hCtx.stroke();
+    }
+
+    // Subtle anodized metallic sheen over center armor
+    hCtx.globalCompositeOperation = 'lighter';
+    const sheen = hCtx.createRadialGradient(S * 0.48, S * 0.4, 4, S * 0.5, S * 0.5, S * 0.45);
+    sheen.addColorStop(0, 'rgba(255, 226, 140, 0.26)');
+    sheen.addColorStop(0.55, 'rgba(240, 160, 48, 0.08)');
+    sheen.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    hCtx.fillStyle = sheen;
+    hCtx.fillRect(0, 0, S, S);
+
+    // Preserve exact hull alpha boundary
+    hCtx.globalCompositeOperation = 'destination-in';
+    hCtx.drawImage(baseImg, pad, pad, drawS, drawS);
+    hCtx.restore();
+
+    outCtx.drawImage(hull, 0, 0);
+    this.eliteEnemyCache.set(cacheKey, out);
+    return out;
   }
 
   getEnemyShadow(kind: EnemyKind): HTMLCanvasElement | null {

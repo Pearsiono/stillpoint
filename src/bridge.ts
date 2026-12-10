@@ -13,7 +13,14 @@ declare global {
     webkit?: {
       messageHandlers?: {
         haptics?: { postMessage: (msg: string) => void };
-        storage?: { postMessage: (msg: { action: string; key: string; value?: string; syncCloud?: boolean }) => void };
+        storage?: {
+          postMessage: (msg: {
+            action: string;
+            key: string;
+            value?: string;
+            syncCloud?: boolean;
+          }) => void;
+        };
         gameCenter?: { postMessage: (msg: Record<string, unknown>) => void };
         ads?: { postMessage: (msg: Record<string, unknown>) => void };
       };
@@ -28,6 +35,7 @@ declare global {
     __STILLPOINT_PRIVACY_OPTIONS__?: boolean;
     __stillpointOnAppLifecycle?: (ev: AppLifecycleEvent) => void;
     __stillpointOnCloudSave?: (json: string) => void;
+    __stillpointOnCloudQuotaExceeded?: () => void;
     __stillpointOnGameCenterReady?: (ready: boolean) => void;
     __stillpointOnAdReady?: (ready: boolean) => void;
     __stillpointOnAdResult?: (res: RewardedAdResult) => void;
@@ -53,8 +61,10 @@ class NativeBridge {
   private pendingAdResolve: ((res: RewardedAdResult) => void) | null = null;
   private lifecycleListeners = new Set<(ev: AppLifecycleEvent) => void>();
   private cloudSaveListeners = new Set<(json: string) => void>();
+  private cloudQuotaListeners = new Set<() => void>();
   private gcListeners = new Set<(ready: boolean) => void>();
   private adListeners = new Set<(ready: boolean) => void>();
+  private lateRewardListeners = new Set<() => void>();
   private privacyListeners = new Set<(required: boolean) => void>();
 
   constructor() {
@@ -67,6 +77,9 @@ class NativeBridge {
       };
       window.__stillpointOnCloudSave = (json: string) => {
         for (const fn of this.cloudSaveListeners) fn(json);
+      };
+      window.__stillpointOnCloudQuotaExceeded = () => {
+        for (const fn of this.cloudQuotaListeners) fn();
       };
       window.__stillpointOnGameCenterReady = (ready: boolean) => {
         const next = Boolean(ready);
@@ -83,7 +96,12 @@ class NativeBridge {
       window.__stillpointOnAdResult = (res: RewardedAdResult) => {
         const resolve = this.pendingAdResolve;
         this.pendingAdResolve = null;
-        resolve?.(res);
+        if (resolve) {
+          resolve(res);
+        } else if (res.ok && res.rewarded) {
+          // Honour a rewarded ad that completed after the 240s safety timeout (e.g. player returned from App Store)
+          for (const fn of this.lateRewardListeners) fn();
+        }
       };
       window.__stillpointOnPrivacyOptionsChange = (required: boolean) => {
         const next = Boolean(required);
@@ -114,6 +132,11 @@ class NativeBridge {
   onCloudSave(fn: (json: string) => void): () => void {
     this.cloudSaveListeners.add(fn);
     return () => this.cloudSaveListeners.delete(fn);
+  }
+
+  onCloudQuotaExceeded(fn: () => void): () => void {
+    this.cloudQuotaListeners.add(fn);
+    return () => this.cloudQuotaListeners.delete(fn);
   }
 
   onGameCenterChange(fn: (ready: boolean) => void): () => void {
@@ -193,7 +216,7 @@ class NativeBridge {
         });
       }
       const best = Math.max(score, overallBest ?? 0);
-      if (best > 0) {
+      if (best > 0 && lb !== LEADERBOARD_IDS.overall) {
         window.webkit?.messageHandlers?.gameCenter?.postMessage({
           action: 'submitScore',
           leaderboardId: LEADERBOARD_IDS.overall,
@@ -205,13 +228,14 @@ class NativeBridge {
     }
   }
 
-  reportAchievement(milestoneId: string, percent = 100): void {
+  reportAchievement(milestoneId: string, percent = 100, silent = false): void {
     if (!this.isGameCenterReady()) return;
     try {
       window.webkit?.messageHandlers?.gameCenter?.postMessage({
         action: 'reportAchievement',
         achievementId: `stillpoint_ach_${milestoneId}`,
-        percent: Math.max(0, Math.min(100, percent))
+        percent: Math.max(0, Math.min(100, percent)),
+        silent
       });
     } catch {
       // Ignore outside native Game Center builds
@@ -240,6 +264,11 @@ class NativeBridge {
   onAdReadyChange(fn: (ready: boolean) => void): () => void {
     this.adListeners.add(fn);
     return () => this.adListeners.delete(fn);
+  }
+
+  onLateReward(fn: () => void): () => void {
+    this.lateRewardListeners.add(fn);
+    return () => this.lateRewardListeners.delete(fn);
   }
 
   isPrivacyOptionsRequired(): boolean {

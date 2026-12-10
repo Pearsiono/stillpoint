@@ -671,3 +671,71 @@ export function generateUpgradeChoices(
 
   return selected;
 }
+
+export function canRerollUpgradeChoices(
+  player: PlayerState,
+  count = 3,
+  preferEvolution = false,
+  vesselId?: VesselId
+): boolean {
+  let poolCount = getEligibleEvolutions(player).length;
+  const hasChillSource =
+    vesselId === 'glacier' ||
+    player.weapons.some((w) => w.id === 'frost_nova') ||
+    player.modules.includes('cryo_shatter');
+  const hasHazardSource =
+    vesselId === 'nova' ||
+    player.weapons.some(
+      (w) =>
+        w.id === 'acid_sprayer' ||
+        w.id === 'void_mortars' ||
+        w.id === 'pulse_lance' ||
+        w.id === 'grav_flail'
+    ) ||
+    player.modules.includes('exit_vortex');
+  const hasOrbitalSource = player.weapons.some(
+    (w) =>
+      w.id === 'halo_blades' ||
+      w.id === 'prism_drones' ||
+      w.id === 'rail_turret' ||
+      w.id === 'chrono_scythe' ||
+      w.id === 'grav_flail'
+  );
+
+  for (const owned of player.weapons) {
+    if (owned.level < WEAPONS[owned.id].maxLevel) poolCount++;
+  }
+  const maxWeaponSlots = player.modules.includes('specialist_lock') ? 2 : MAX_WEAPON_SLOTS;
+  if (player.weapons.length < maxWeaponSlots) {
+    poolCount += WEAPON_IDS.length - player.weapons.length;
+  }
+  for (const owned of player.passives) {
+    if (owned.level < PASSIVES[owned.id].maxLevel) poolCount++;
+  }
+  if (player.passives.length < MAX_PASSIVE_SLOTS) {
+    for (const pid of PASSIVE_IDS) {
+      if (player.passives.some((p) => p.id === pid)) continue;
+      const matchesWeapon = player.weapons.some((w) => w.id === PASSIVES[pid].pairsWith);
+      if (!matchesWeapon) {
+        if (pid === 'cryo_core' && !hasChillSource) continue;
+        if (pid === 'corrosive_vat' && !hasHazardSource) continue;
+      }
+      poolCount++;
+    }
+  }
+  if (
+    preferEvolution ||
+    player.level === 4 ||
+    player.level === 8 ||
+    player.level === 12 ||
+    player.level === 16
+  ) {
+    for (const rid of RELIC_IDS) {
+      if (player.relics.includes(rid)) continue;
+      if (rid === 'frost_shatter_relic' && !hasChillSource) continue;
+      if (rid === 'orbital_overdrive' && !hasOrbitalSource) continue;
+      poolCount++;
+    }
+  }
+  return poolCount > count;
+}

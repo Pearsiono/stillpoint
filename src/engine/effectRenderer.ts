@@ -266,6 +266,8 @@ export function drawEffectThrusterPlume(
     : [{ x: 0, y: 17 * scale, w: 4.4 * scale }];
 
   ctx.save();
+  // Preserve incoming canvas transparency (e.g. post-hit blink or Armory fade-in) instead of overwriting it
+  const baseAlpha = ctx.globalAlpha;
 
   for (const n of nozzles) {
     ctx.save();
@@ -278,7 +280,7 @@ export function drawEffectThrusterPlume(
     throatG.addColorStop(0.32, `${p.primary}66`);
     throatG.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = throatG;
-    ctx.globalAlpha = Math.min(1, 0.85 * p.intensity);
+    ctx.globalAlpha = baseAlpha * Math.min(1, 0.85 * p.intensity);
     ctx.beginPath();
     ctx.arc(0, len * 0.22, throatR + len * 0.35, 0, Math.PI * 2);
     ctx.fill();
@@ -291,7 +293,7 @@ export function drawEffectThrusterPlume(
       grad.addColorStop(0.75, `${p.secondary}66`);
       grad.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = grad;
-      ctx.globalAlpha = 0.92;
+      ctx.globalAlpha = baseAlpha * 0.92;
       ctx.beginPath();
       ctx.moveTo(-n.w * 1.15, 0);
       ctx.lineTo(0, len * 1.28);
@@ -305,7 +307,7 @@ export function drawEffectThrusterPlume(
         const ry = frac * len * 1.05;
         const rw = n.w * (1 - frac * 0.65) * 0.9;
         ctx.fillStyle = r % 2 === 0 ? p.core : p.secondary;
-        ctx.globalAlpha = (1 - frac) * 0.92;
+        ctx.globalAlpha = baseAlpha * (1 - frac) * 0.92;
         ctx.beginPath();
         ctx.moveTo(0, ry - rw * 0.9);
         ctx.lineTo(rw, ry);
@@ -326,7 +328,7 @@ export function drawEffectThrusterPlume(
         cg.addColorStop(0.48, p.primary);
         cg.addColorStop(0.84, 'rgba(22, 46, 18, 0.35)');
         cg.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.globalAlpha = (1 - frac) * 0.85;
+        ctx.globalAlpha = baseAlpha * (1 - frac) * 0.85;
         ctx.fillStyle = cg;
         ctx.beginPath();
         ctx.arc(px, py, r, 0, Math.PI * 2);
@@ -339,6 +341,7 @@ export function drawEffectThrusterPlume(
       wash.addColorStop(0.6, 'rgba(18, 12, 10, 0.36)');
       wash.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = wash;
+      ctx.globalAlpha = baseAlpha;
       ctx.beginPath();
       ctx.moveTo(-n.w * 1.3, 0);
       ctx.lineTo(-n.w * 2.1, len * 1.2);
@@ -352,7 +355,7 @@ export function drawEffectThrusterPlume(
         const cy = frac * len * 1.25;
         const span = n.w * (1.2 + frac * 1.45);
         ctx.strokeStyle = k === 0 ? p.secondary : p.primary;
-        ctx.globalAlpha = (1 - frac) * 0.95;
+        ctx.globalAlpha = baseAlpha * (1 - frac) * 0.95;
         ctx.lineWidth = (2.4 - frac * 1.3) * scale;
         ctx.beginPath();
         ctx.moveTo(-span, cy + 4 * scale);
@@ -361,7 +364,7 @@ export function drawEffectThrusterPlume(
         ctx.stroke();
       }
       ctx.fillStyle = p.core;
-      ctx.globalAlpha = 0.92;
+      ctx.globalAlpha = baseAlpha * 0.92;
       ctx.beginPath();
       ctx.moveTo(-n.w * 0.65, 0);
       ctx.lineTo(0, len * 0.55);
@@ -373,7 +376,7 @@ export function drawEffectThrusterPlume(
       const stepB = Math.floor(time * 24);
       ctx.strokeStyle = p.primary;
       ctx.lineWidth = 2.0 * scale;
-      ctx.globalAlpha = 0.9;
+      ctx.globalAlpha = baseAlpha * 0.9;
       drawJaggedBolt(ctx, 0, 0, (hashStep(stepB) - 0.5) * n.w * 2, len * 1.25, 4, 4.2 * scale, stepB + item.seed);
       ctx.strokeStyle = p.secondary;
       ctx.lineWidth = 1.3 * scale;
@@ -396,7 +399,7 @@ export function drawEffectThrusterPlume(
           else ctx.lineTo(px, py);
         }
         ctx.strokeStyle = s === 0 ? p.primary : s === 1 ? p.secondary : p.core;
-        ctx.globalAlpha = 0.9;
+        ctx.globalAlpha = baseAlpha * 0.9;
         ctx.lineWidth = (s === 2 ? 1.2 : 2.1) * scale;
         ctx.stroke();
       }
@@ -407,7 +410,7 @@ export function drawEffectThrusterPlume(
       grad.addColorStop(0.5, p.primary);
       grad.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = grad;
-      ctx.globalAlpha = 0.85;
+      ctx.globalAlpha = baseAlpha * 0.85;
       ctx.beginPath();
       ctx.moveTo(-n.w * 1.1, 0);
       ctx.lineTo(0, len * 1.25);
@@ -434,7 +437,7 @@ export function drawEffectThrusterPlume(
       grad.addColorStop(0.42, p.primary);
       grad.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = grad;
-      ctx.globalAlpha = 0.92;
+      ctx.globalAlpha = baseAlpha * 0.92;
       ctx.beginPath();
       ctx.moveTo(-n.w * 1.2, 0);
       ctx.lineTo(0, len * 1.35);
@@ -444,7 +447,7 @@ export function drawEffectThrusterPlume(
 
       for (const side of [-1, 1]) {
         ctx.strokeStyle = p.primary;
-        ctx.globalAlpha = 0.85;
+        ctx.globalAlpha = baseAlpha * 0.85;
         ctx.lineWidth = 1.7 * scale;
         ctx.beginPath();
         ctx.moveTo(side * n.w * 0.5, 2 * scale);
@@ -461,7 +464,7 @@ export function drawEffectThrusterPlume(
       const dy = 4 * scale + df * len;
       const ds = (2.8 * (1 - df) + 0.8) * scale;
       ctx.fillStyle = p.secondary;
-      ctx.globalAlpha = 1 - df;
+      ctx.globalAlpha = baseAlpha * (1 - df);
       ctx.beginPath();
       ctx.moveTo(0, dy - ds);
       ctx.lineTo(ds * 0.7, dy);
@@ -476,7 +479,7 @@ export function drawEffectThrusterPlume(
       jg.addColorStop(0.38, p.primary);
       jg.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = jg;
-      ctx.globalAlpha = 0.9;
+      ctx.globalAlpha = baseAlpha * 0.9;
       ctx.beginPath();
       ctx.moveTo(-n.w, 0);
       ctx.lineTo(0, len * 1.15);
@@ -497,19 +500,19 @@ export function drawEffectThrusterPlume(
       const ef = (time * (3.1 + e * 0.55) + e * 0.37 + item.seed * 0.013) % 1;
       const ex = (hashStep(item.seed + e * 17 + Math.floor(time * 2)) - 0.5) * n.w * (1.2 + ef * 1.8);
       const ey = (2 + ef * len * 1.32);
-      ctx.globalAlpha = (1 - ef) * 0.82 * p.intensity;
+      ctx.globalAlpha = baseAlpha * (1 - ef) * 0.82 * p.intensity;
       ctx.fillStyle = e === 0 ? p.core : p.secondary;
       ctx.beginPath();
       ctx.arc(ex, ey, (1.3 - ef * 0.7) * scale, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Overburn / Battle-Scarred dark soot puffs coming off exhaust nozzle
+    // Overburn / Scorched dark soot puffs coming off exhaust nozzle
     if (p.overburn || p.sputter > 0.45) {
       for (let s = 0; s < 2; s++) {
         const f = ((s * 0.5 + time * 3.1) % 1);
         ctx.fillStyle = '#120f0d';
-        ctx.globalAlpha = (1 - f) * (p.overburn ? 0.7 : p.sputter * 0.45);
+        ctx.globalAlpha = baseAlpha * (1 - f) * (p.overburn ? 0.7 : p.sputter * 0.45);
         ctx.beginPath();
         ctx.arc(Math.sin(time * 12 + s * 3) * n.w * 0.6, f * len * 1.1, n.w * (0.5 + f * 0.7), 0, Math.PI * 2);
         ctx.fill();

@@ -31,6 +31,23 @@ export interface EnemyWorldContext {
   nextId: () => number;
 }
 
+const ELITE_UNIT_LABELS: Partial<Record<EnemyKind, string>> = {
+  swarmer: 'SWARMER',
+  dart: 'DART',
+  turret: 'TURRET',
+  splitter: 'SPLITTER',
+  ring_caster: 'CASTER',
+  sniper: 'SNIPER',
+  bulwark: 'BULWARK',
+  spinner: 'SPINNER',
+  reflector: 'REFLECTOR',
+  mine: 'MINE',
+  leech: 'LEECH',
+  bomber: 'BOMBER',
+  aegis_bot: 'AEGIS',
+  carrier: 'CARRIER'
+};
+
 export const BOSS_SCHEDULE = [
   { time: 105, kind: 'boss_weaver' as EnemyKind, name: 'Vortex Weaver' },
   { time: 225, kind: 'boss_seraph' as EnemyKind, name: 'Prism Seraph' },
@@ -246,6 +263,8 @@ export function spawnEnemy(
     xpValue,
     scoreValue,
     isElite,
+    elitePattern: isElite ? ((Math.floor(Math.random() * 3) as 0 | 1 | 2)) : undefined,
+    eliteLabel: isElite ? (ELITE_UNIT_LABELS[kind] ?? 'ELITE') : undefined,
     isBoss,
     fireTimer: 0.55 + Math.random() * 0.85,
     stateTimer: 0,
@@ -315,8 +334,10 @@ export function updateWaveDirector(
   const swarmHeat = (ctx.activeHeat.includes('swarm') ? 1.4 : 1.0) * (ctx.player.pacts.includes('colossus') ? 1.25 : 1.0);
   const greedEliteRate = ctx.player.pacts.includes('greed') ? 1.35 : 1.0;
   const diffScale = 1 + t / 66 + (ctx.endlessMode ? Math.max(0.5, (t - 240) / 64) : 0);
-  const maxEnemies = Math.min(112, Math.round((24 + Math.floor(t * 0.26)) * swarmHeat));
-  const rate = Math.min(7.5, (2.45 + t * 0.019) * swarmHeat);
+  const baseMaxEnemies = Math.min(112, 24 + Math.floor(t * 0.26));
+  const maxEnemies = Math.min(190, Math.round(baseMaxEnemies * swarmHeat));
+  const baseRate = Math.min(7.5, 2.45 + t * 0.019);
+  const rate = Math.min(12.5, baseRate * swarmHeat);
 
   if (ctx.enemies.length < maxEnemies) {
     spawnAccum.value = Math.min(4, spawnAccum.value + dtWorld * rate);
@@ -544,6 +565,12 @@ export function updateEnemies(ctx: EnemyWorldContext, dtWorld: number): void {
         e.angle = toPlayer;
         e.vx = (dx / dist) * e.speed;
         e.vy = (dy / dist) * e.speed;
+        if (e.isElite && e.fireTimer <= 0 && dist < 360) {
+          e.fireTimer = 2.35;
+          for (const off of [-0.22, 0, 0.22]) {
+            fireEnemyBullet(ctx, e.x, e.y, toPlayer + off, 142, off === 0 ? 'diamond' : 'orb', 13, 4.8);
+          }
+        }
         break;
       case 'dart': {
         const cycle = e.stateTimer % 2.4;
@@ -557,6 +584,12 @@ export function updateEnemies(ctx: EnemyWorldContext, dtWorld: number): void {
           e.vx *= damp;
           e.vy *= damp;
         } else {
+          if (e.isElite && e.fireTimer <= 0 && dist < 410) {
+            e.fireTimer = 1.6;
+            for (const off of [-0.2, 0, 0.2]) {
+              fireEnemyBullet(ctx, e.x, e.y, e.angle + off, 185, 'needle', 14, 5.2);
+            }
+          }
           e.vx = Math.cos(e.angle) * e.speed * 2.35;
           e.vy = Math.sin(e.angle) * e.speed * 2.35;
         }
@@ -581,6 +614,12 @@ export function updateEnemies(ctx: EnemyWorldContext, dtWorld: number): void {
         e.angle += dtWorld * 1.8;
         e.vx = (dx / dist) * e.speed;
         e.vy = (dy / dist) * e.speed;
+        if (e.isElite && e.fireTimer <= 0 && dist < 390) {
+          e.fireTimer = 2.55;
+          for (let i = 0; i < 4; i++) {
+            fireEnemyBullet(ctx, e.x, e.y, e.angle + (i * Math.PI) / 2, 124, 'diamond', 14, 5.2);
+          }
+        }
         break;
       case 'ring_caster': {
         e.angle -= dtWorld * 2.0;
@@ -608,8 +647,14 @@ export function updateEnemies(ctx: EnemyWorldContext, dtWorld: number): void {
         e.vy = ((dy / dist) * orbit + ty * 0.85) * e.speed;
         if (e.fireTimer <= 0 && dist < 410) {
           e.fireTimer = e.isElite ? 1.85 : 2.5;
-          fireEnemyBullet(ctx, e.x, e.y, toPlayer - 0.16, 130, 'heavy_orb', 15, 7.5);
-          fireEnemyBullet(ctx, e.x, e.y, toPlayer + 0.16, 130, 'heavy_orb', 15, 7.5);
+          if (e.isElite) {
+            for (const off of [-0.24, 0, 0.24]) {
+              fireEnemyBullet(ctx, e.x, e.y, toPlayer + off, 134, 'heavy_orb', 15, 7.5);
+            }
+          } else {
+            fireEnemyBullet(ctx, e.x, e.y, toPlayer - 0.16, 130, 'heavy_orb', 15, 7.5);
+            fireEnemyBullet(ctx, e.x, e.y, toPlayer + 0.16, 130, 'heavy_orb', 15, 7.5);
+          }
         }
         break;
       }
@@ -663,8 +708,12 @@ export function updateEnemies(ctx: EnemyWorldContext, dtWorld: number): void {
               damage: 18
             });
             fireEnemyBullet(ctx, e.x, e.y, ang, 215, 'needle', 17, 6.2);
+            if (e.isElite) {
+              fireEnemyBullet(ctx, e.x, e.y, ang - 0.12, 196, 'needle', 15, 5.4);
+              fireEnemyBullet(ctx, e.x, e.y, ang + 0.12, 196, 'needle', 15, 5.4);
+            }
             e.telegraphAngle = undefined;
-            e.fireTimer = 2.75;
+            e.fireTimer = e.isElite ? 2.4 : 2.75;
           }
         } else {
           e.angle = toPlayer;
@@ -680,9 +729,11 @@ export function updateEnemies(ctx: EnemyWorldContext, dtWorld: number): void {
         e.vx = (dx / dist) * e.speed;
         e.vy = (dy / dist) * e.speed;
         if (e.fireTimer <= 0 && dist < 380) {
-          e.fireTimer = 2.4;
-          for (let i = -1; i <= 1; i++) {
-            fireEnemyBullet(ctx, e.x, e.y, toPlayer + i * 0.32, 114, 'heavy_orb', 15, 7.5);
+          e.fireTimer = e.isElite ? 2.05 : 2.4;
+          const spread = e.isElite ? [-2, -1, 0, 1, 2] : [-1, 0, 1];
+          const step = e.isElite ? 0.24 : 0.32;
+          for (const i of spread) {
+            fireEnemyBullet(ctx, e.x, e.y, toPlayer + i * step, 114, 'heavy_orb', 15, 7.5);
           }
         }
         break;
@@ -721,11 +772,18 @@ export function updateEnemies(ctx: EnemyWorldContext, dtWorld: number): void {
         const targetingDecoy = aimX !== player.x || aimY !== player.y;
         if (dist < 230 && !player.inStillpoint) {
           if (!targetingDecoy) {
-            player.kineticCharge = Math.max(0, player.kineticCharge - 11 * dtWorld);
+            player.kineticCharge = Math.max(0, player.kineticCharge - (e.isElite ? 14 : 11) * dtWorld);
           }
           if (e.fireTimer <= 0) {
             e.fireTimer = 0.22;
             ctx.particles.arc(e.x, e.y, aimX, aimY, '#d946ef', 1.8, 0.2);
+            if (e.isElite) {
+              e.patternIndex = (e.patternIndex + 1) % 9;
+              if (e.patternIndex === 0) {
+                fireEnemyBullet(ctx, e.x, e.y, toPlayer - 0.22, 132, 'diamond', 14, 5.2);
+                fireEnemyBullet(ctx, e.x, e.y, toPlayer + 0.22, 132, 'diamond', 14, 5.2);
+              }
+            }
           }
         }
         break;
@@ -736,9 +794,14 @@ export function updateEnemies(ctx: EnemyWorldContext, dtWorld: number): void {
         e.vx = Math.cos(e.angle) * e.speed;
         e.vy = Math.sin(e.angle) * e.speed;
         if (e.fireTimer <= 0 && dist < 380 && ctx.enemies.length < 90) {
-          e.fireTimer = 3.2;
-          const m = spawnEnemy(ctx, 'mine', e.x, e.y, false, 0.75);
-          m.fireTimer = 0.8;
+          e.fireTimer = e.isElite ? 2.75 : 3.2;
+          const offsets = e.isElite ? [-18, 18] : [0];
+          const px = -Math.sin(e.angle);
+          const py = Math.cos(e.angle);
+          for (const off of offsets) {
+            const m = spawnEnemy(ctx, 'mine', e.x + px * off, e.y + py * off, false, 0.75);
+            m.fireTimer = 0.8;
+          }
         }
         break;
       }
@@ -748,9 +811,15 @@ export function updateEnemies(ctx: EnemyWorldContext, dtWorld: number): void {
         e.vx = (dx / dist) * e.speed;
         e.vy = (dy / dist) * e.speed;
         if (e.fireTimer <= 0 && dist < 370) {
-          e.fireTimer = 2.25;
-          fireEnemyBullet(ctx, e.x, e.y, toPlayer - 0.19, 134, 'heavy_orb', 16, 6.8);
-          fireEnemyBullet(ctx, e.x, e.y, toPlayer + 0.19, 134, 'heavy_orb', 16, 6.8);
+          e.fireTimer = e.isElite ? 1.9 : 2.25;
+          if (e.isElite) {
+            for (const off of [-0.24, 0, 0.24]) {
+              fireEnemyBullet(ctx, e.x, e.y, toPlayer + off, 138, 'heavy_orb', 16, 6.8);
+            }
+          } else {
+            fireEnemyBullet(ctx, e.x, e.y, toPlayer - 0.19, 134, 'heavy_orb', 16, 6.8);
+            fireEnemyBullet(ctx, e.x, e.y, toPlayer + 0.19, 134, 'heavy_orb', 16, 6.8);
+          }
         }
         break;
       }
@@ -759,12 +828,19 @@ export function updateEnemies(ctx: EnemyWorldContext, dtWorld: number): void {
         e.vx = (dx / dist) * e.speed * (dist > 190 ? 1 : 0.15);
         e.vy = (dy / dist) * e.speed * (dist > 190 ? 1 : 0.15);
         if (e.fireTimer <= 0 && dist < 440 && ctx.enemies.length < 92) {
-          e.fireTimer = 3.6;
-          for (let i = -1; i <= 1; i += 2) {
-            const drone = spawnEnemy(ctx, 'swarmer', e.x + i * 16, e.y, false, 0.6);
+          e.fireTimer = e.isElite ? 3.15 : 3.6;
+          const droneOffsets = e.isElite ? [-20, 0, 20] : [-16, 16];
+          for (const off of droneOffsets) {
+            const drone = spawnEnemy(ctx, 'swarmer', e.x + off, e.y, false, 0.6);
             drone.radius = 9.5;
           }
-          fireEnemyBullet(ctx, e.x, e.y, toPlayer, 122, 'heavy_orb', 14, 7.5);
+          if (e.isElite) {
+            for (const off of [-0.24, 0, 0.24]) {
+              fireEnemyBullet(ctx, e.x, e.y, toPlayer + off, 126, 'heavy_orb', 14, 7.5);
+            }
+          } else {
+            fireEnemyBullet(ctx, e.x, e.y, toPlayer, 122, 'heavy_orb', 14, 7.5);
+          }
         }
         break;
       }
@@ -790,7 +866,31 @@ export function updateEnemies(ctx: EnemyWorldContext, dtWorld: number): void {
     e.x += e.vx * stepDt;
     e.y += e.vy * stepDt;
 
-    if (!enclosure.active && dist > 640 && e.kind !== 'hauler') {
+    if (enclosure.active && e.kind === 'hauler') {
+      const pad = e.radius + 10;
+      const minX = enclosure.cx - enclosure.halfW + pad;
+      const maxX = enclosure.cx + enclosure.halfW - pad;
+      const minY = enclosure.cy - enclosure.halfH + pad;
+      const maxY = enclosure.cy + enclosure.halfH - pad;
+      if (e.x < minX) {
+        e.x = minX;
+        e.vx = Math.abs(e.vx);
+        e.angle = Math.atan2(e.vy, e.vx);
+      } else if (e.x > maxX) {
+        e.x = maxX;
+        e.vx = -Math.abs(e.vx);
+        e.angle = Math.atan2(e.vy, e.vx);
+      }
+      if (e.y < minY) {
+        e.y = minY;
+        e.vy = Math.abs(e.vy);
+        e.angle = Math.atan2(e.vy, e.vx);
+      } else if (e.y > maxY) {
+        e.y = maxY;
+        e.vy = -Math.abs(e.vy);
+        e.angle = Math.atan2(e.vy, e.vx);
+      }
+    } else if (!enclosure.active && dist > 640 && e.kind !== 'hauler') {
       e.x = player.x - (dx / dist) * 440;
       e.y = player.y - (dy / dist) * 440;
     }
@@ -833,8 +933,10 @@ function updateBossBehavior(
 
   // Articulated serpent slithering for BOSS IV: VOID LEVIATHAN!
   if (boss.kind === 'boss_leviathan' && boss.segments) {
-    const targetX = enclosure.cx + Math.cos(t * (0.9 + boss.phase * 0.2)) * (enclosure.halfW * 0.72);
-    const targetY = enclosure.cy + Math.sin(t * (1.35 + boss.phase * 0.25)) * (enclosure.halfH * 0.58);
+    boss.movePhaseX = (boss.movePhaseX ?? 0) + dt * (0.9 + boss.phase * 0.2);
+    boss.movePhaseY = (boss.movePhaseY ?? 0) + dt * (1.35 + boss.phase * 0.25);
+    const targetX = enclosure.cx + Math.cos(boss.movePhaseX) * (enclosure.halfW * 0.72);
+    const targetY = enclosure.cy + Math.sin(boss.movePhaseY) * (enclosure.halfH * 0.58);
     const dx = targetX - boss.x;
     const dy = targetY - boss.y;
     boss.angle = Math.atan2(dy, dx);
@@ -886,7 +988,8 @@ function updateBossBehavior(
   }
 
   boss.angle += dt * (1.2 + boss.phase * 0.5);
-  const targetX = enclosure.cx + Math.sin(t * (0.75 + boss.phase * 0.18)) * (enclosure.halfW * 0.56);
+  boss.movePhase = (boss.movePhase ?? 0) + dt * (0.75 + boss.phase * 0.18);
+  const targetX = enclosure.cx + Math.sin(boss.movePhase) * (enclosure.halfW * 0.56);
   const targetY =
     enclosure.cy - enclosure.halfH * 0.34 + Math.sin(t * 1.4) * (enclosure.halfH * 0.22);
 

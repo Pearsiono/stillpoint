@@ -13,7 +13,7 @@ Everything in the codebase is wired for both **Sideloadly playtesting** (automat
    - Live Patch Notes feed: `https://pearsiono.github.io/stillpoint/news.json`
    - Public Changelog: `https://pearsiono.github.io/stillpoint/changelog.html`
 
-> **Posting live patch notes later (no app update needed):** Edit `docs/news.json` on `main` and push! Every installed copy fetches it in the background and lights up the Dispatch dot whenever a new `id` appears.
+> **Posting live patch notes later (no app update needed):** Add new entries **at the top** of the `entries` array in `docs/news.json` on `main` and push! Every installed copy fetches it in the background and compares the first entry's `id` to light up the Dispatch dot.
 
 ---
 
@@ -110,28 +110,30 @@ DEEP BUILDCRAFTING — ZERO PAYWALLS
 
 BUILT FOR IPHONE
 • Choice of Floating Stick or Direct 1:1 Drag controls
-• Full offline play, iCloud save sync, Game Center leaderboards & trials, and Core Haptics
-• Ambient audio mixing (never pauses your Spotify or Apple Music)
+• Full offline play, iCloud save sync, Game Center leaderboards & trials, and tactile haptic feedback
+• Ambient game audio mixing (play alongside your Spotify or Apple Music)
 • 100% Free — zero forced ads, zero banners, zero in-app purchases (optional rewarded Armory boost only)
 ```
 
 ### App Privacy Questionnaire (App Store Connect -> App Privacy)
 - **Do you or your third-party partners collect data from this app?** -> **Yes** *(from Google AdMob SDK for optional rewarded ads)*
-- Select these 4 types under **Data Not Linked to You**:
-  1. **Usage Data -> Advertising Data** *(Third-Party Advertising, Analytics, Fraud Prevention)* — **Used for Tracking: Yes**
-  2. **Usage Data -> Product Interaction** *(Third-Party Advertising, Analytics)* — **Used for Tracking: Yes**
-  3. **Identifiers -> Device ID** *(Third-Party Advertising, Fraud Prevention)* — **Used for Tracking: Yes**
-  4. **Diagnostics -> Crash Data / Performance Data** *(Analytics, App Functionality)* — **Used for Tracking: No**
-- *Already baked into the binary:* `PrivacyInfo.xcprivacy`, `NSUserTrackingUsageDescription`, 42 `SKAdNetworkItems`, and `ITSAppUsesNonExemptEncryption = NO`.
+- Cross-check Google's latest [Apple App Privacy disclosures for Google Mobile Ads](https://developers.google.com/admob/ios/privacy/data-disclosure) before finalizing, and select these types under **Data Not Linked to You**:
+  1. **Location -> Coarse Location** *(Third-Party Advertising, Analytics, Fraud Prevention — derived from IP by AdMob)* — **Used for Tracking: Yes**
+  2. **Usage Data -> Advertising Data** *(Third-Party Advertising, Analytics, Fraud Prevention)* — **Used for Tracking: Yes**
+  3. **Usage Data -> Product Interaction** *(Third-Party Advertising, Analytics)* — **Used for Tracking: Yes**
+  4. **Identifiers -> Device ID** *(Third-Party Advertising, Fraud Prevention)* — **Used for Tracking: Yes**
+  5. **Diagnostics -> Crash Data / Performance Data / Other Diagnostic Data** *(Analytics, App Functionality)* — **Used for Tracking: No**
+- *Already baked into the binary:* `PrivacyInfo.xcprivacy`, `NSUserTrackingUsageDescription`, 42 `SKAdNetworkItems`, `maxAdContentRating = .parentalGuidance`, and `ITSAppUsesNonExemptEncryption = NO`.
 
 ### Age Rating Questionnaire
-- Select **Infrequent/Mild** for *Cartoon or Fantasy Violence* (arcade spaceship combat); **None** for all other categories (no real-money gambling, no IAP, no user-generated content, no unrestricted web access). Target rating: **9+**.
+- Select **Infrequent/Mild** for *Cartoon or Fantasy Violence* (arcade spaceship combat).
+- Carefully review Apple's current questions regarding **loot boxes / randomized virtual items** and **simulated gambling**: STILLPOINT has **zero** real-money purchases, **zero** IAP, and **zero** gambling — Armory crates and keys are earned and opened exclusively with free in-game currency, and exact `1 IN N` cosmetic odds are shown upfront. Answer according to Apple's exact wording for free gameplay-only cosmetic crates. Target rating: **9+**.
 
 ### App Review Information -> Notes
 ```
 No login or account is required. All gameplay works fully offline and there are no in-app purchases.
 
-Optional rewarded video ads (via Google AdMob, which triggers the App Tracking Transparency prompt) are strictly opt-in and only accessible from Armory -> Scanner Boost ("Watch ad"). Players can decline tracking and still play the full game and earn all rewards.
+On first launch, the app checks regional consent (Google UMP where required) and then presents Apple's App Tracking Transparency (ATT) prompt roughly 1 second after launch. Optional rewarded video ads (via Google AdMob) are strictly opt-in and only accessible from Armory -> Scanner Boost ("Watch ad"). Players can decline tracking and still play the full game and earn all rewards.
 ```
 
 ### Screenshots (Capture 4–6 Portrait Shots on Your iPhone — 6.9" / 6.5" Class)
@@ -144,7 +146,7 @@ Optional rewarded video ads (via Google AdMob, which triggers the App Tracking T
 ---
 
 ## 5. Game Center IDs (App Store Connect -> Services -> Game Center)
-*(Optional — uncreated IDs are safely ignored, so you can set up the 6 leaderboards first and add achievements anytime.)*
+> **Important:** After creating the 6 leaderboards and 22 achievements below, you **must attach them to the 1.0 iOS version** under **App Store -> 1.0 Prepare for Submission -> Game Center** before submitting for review. Unattached Game Center components stay unpublished in production!
 
 ### Leaderboards (6 — Classic/Single, Integer, High-to-Low)
 | Leaderboard ID | Display Name |
@@ -185,11 +187,14 @@ Optional rewarded video ads (via Google AdMob, which triggers the App Tracking T
 ---
 
 ## 6. Build, TestFlight Smoke Test & Submit
-1. Open GitHub **Actions -> Release to TestFlight / App Store -> Run workflow** (`marketing_version: 1.0.0`, `upload_to_testflight: true`, `allow_test_ads: false`).
-2. Wait ~10 minutes for the build to finish processing in App Store Connect -> **TestFlight**, then install it on your iPhone via the TestFlight app.
-3. Verify the 4 App Store-only services on-device:
-   - New Metal-Slug HD App Icon appears on the iPhone home screen.
+1. **Register your test iPhone in AdMob first** (*AdMob -> Settings -> Test devices*, using your device's IDFA) — or run an internal TestFlight smoke build with `allow_test_ads: true` — so you **never** watch or tap live production ads on your own developer device (which AdMob treats as invalid traffic).
+2. Open GitHub **Actions -> Release to TestFlight / App Store -> Run workflow** (`marketing_version: 1.0.0`, `upload_to_testflight: true`, `allow_test_ads: false` for the final submission build).
+3. Wait ~10 minutes for the build to finish processing in App Store Connect -> **TestFlight**, then install it on your iPhone via the TestFlight app.
+4. Verify the 4 App Store-only services on-device:
+   - App Icon appears cleanly on the iPhone home screen.
    - Game Center signs in and opens Leaderboards cleanly.
-   - ATT prompt appears cleanly without clashing with Game Center or audio.
-   - iCloud sync restores your save after deleting & reinstalling, and Armory -> **Watch ad** behaves cleanly.
-4. Back in App Store Connect -> **App Store** tab -> select your verified TestFlight build -> **Add for Review -> Submit to App Review**!
+   - ATT prompt appears cleanly ~1s after first launch without clashing with Game Center or audio.
+   - iCloud sync restores your save after deleting & reinstalling, and Armory -> **Watch ad** serves a test ad cleanly.
+5. Back in App Store Connect -> **App Store -> 1.0 Prepare for Submission**:
+   - Confirm **Game Center** is enabled and all **6 Leaderboards + 22 Achievements** are attached to version 1.0.
+   - Select your verified production TestFlight build (`allow_test_ads: false`) -> **Add for Review -> Submit to App Review**!
