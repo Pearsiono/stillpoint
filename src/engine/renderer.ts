@@ -94,6 +94,47 @@ const TILE_SIZE = 512;
 const RUIN_CELL = 440;
 const RUIN_KEYS: RuinPropKey[] = ['slab', 'girder', 'gear', 'pillar', 'hazard_plate'];
 
+// Pre-allocated frame sequence keys for multi-stage hand-painted VFX sprites
+const FX_ACID_POOL = ['fx_acid_pool_0', 'fx_acid_pool_1', 'fx_acid_pool_2', 'fx_acid_pool_3'] as const;
+const FX_VOID_CRATER_PULSE = [
+  'fx_void_crater_0',
+  'fx_void_crater_1',
+  'fx_void_crater_2',
+  'fx_void_crater_3',
+  'fx_void_crater_1'
+] as const;
+const FX_SINGULARITY = ['fx_singularity_0', 'fx_singularity_1', 'fx_singularity_2', 'fx_singularity_3'] as const;
+const FX_CHRONO_RIFT_PULSE = [
+  'fx_chrono_rift_0',
+  'fx_chrono_rift_1',
+  'fx_chrono_rift_2',
+  'fx_chrono_rift_3',
+  'fx_chrono_rift_1'
+] as const;
+const FX_STATUS_CORRODE = [
+  'fx_status_corrode_0',
+  'fx_status_corrode_1',
+  'fx_status_corrode_2',
+  'fx_status_corrode_3'
+] as const;
+const FX_STATUS_CHILL = [
+  'fx_status_chill_0',
+  'fx_status_chill_1',
+  'fx_status_chill_2',
+  'fx_status_chill_3'
+] as const;
+const FX_STATUS_STUN = [
+  'fx_status_stun_0',
+  'fx_status_stun_1',
+  'fx_status_stun_2',
+  'fx_status_stun_3'
+] as const;
+const FX_STATUS_VOLATILE = ['fx_status_volatile_0', 'fx_status_volatile_1'] as const;
+const FX_STATUS_CATALYST = ['fx_status_catalyst_0', 'fx_status_catalyst_1'] as const;
+const FX_SLAG_FLAME = ['fx_slag_flame_0', 'fx_slag_flame_1', 'fx_slag_flame_2', 'fx_slag_flame_3'] as const;
+const FX_GRAVITY_WELL = ['fx_gravity_well_0', 'fx_gravity_well_1'] as const;
+const FX_PACT_SEAL = ['fx_pact_seal_0', 'fx_pact_seal_1'] as const;
+
 /** iOS 15-safe rounded rectangle path (WebKit < 16 lacks CanvasRenderingContext2D.roundRect). */
 function traceRoundedRect(
   ctx: CanvasRenderingContext2D,
@@ -126,6 +167,57 @@ export class WastelandRenderer {
     this.ctx = canvas.getContext('2d', { alpha: false })!;
     sprites.init();
     this.refreshSafeInsets();
+  }
+
+  /**
+   * Draws an animated multi-frame painted VFX sprite sequence centered at (0, 0).
+   * Returns true if at least one frame was ready and drawn, false so callers can fall back cleanly.
+   */
+  private drawFxSequence(
+    ctx: CanvasRenderingContext2D,
+    keys: readonly string[],
+    size: number,
+    phase: number,
+    angle = 0,
+    alpha = 1,
+    crossfade = true
+  ): boolean {
+    const n = keys.length;
+    if (n === 0 || alpha <= 0.005) return false;
+    const p = ((phase % n) + n) % n;
+    const i0 = Math.floor(p);
+    const im0 = sprites.getArt(keys[i0]);
+    if (!im0) return false;
+
+    const half = size * 0.5;
+    ctx.save();
+    if (angle !== 0) ctx.rotate(angle);
+
+    if (!crossfade || n === 1) {
+      ctx.globalAlpha *= alpha;
+      ctx.drawImage(im0, -half, -half, size, size);
+      ctx.restore();
+      return true;
+    }
+
+    const i1 = (i0 + 1) % n;
+    const frac = p - i0;
+    const blend = Math.max(0, (frac - 0.55) / 0.45);
+    const smooth = blend * blend * (3 - 2 * blend);
+    const baseAlpha = ctx.globalAlpha;
+
+    ctx.globalAlpha = baseAlpha * alpha * (1 - smooth * 0.65);
+    ctx.drawImage(im0, -half, -half, size, size);
+
+    if (smooth > 0.01) {
+      const im1 = sprites.getArt(keys[i1]);
+      if (im1) {
+        ctx.globalAlpha = baseAlpha * alpha * smooth;
+        ctx.drawImage(im1, -half, -half, size, size);
+      }
+    }
+    ctx.restore();
+    return true;
   }
 
   private refreshSafeInsets(): void {
@@ -374,31 +466,23 @@ export class WastelandRenderer {
           ctx.fill();
         } else if (g.phase === 'heating') {
           const prog = 1 - Math.max(0, g.timer / Math.max(0.01, g.maxTimer));
-          const pulse = 0.62 + 0.38 * Math.sin(t * (10 + prog * 16));
-          const heatG = ctx.createRadialGradient(0, 0, 2, 0, 0, pitR);
-          heatG.addColorStop(0, `rgba(255, 224, 130, ${(0.4 + prog * 0.55) * pulse})`);
-          heatG.addColorStop(0.55, `rgba(255, 108, 28, ${(0.35 + prog * 0.5) * pulse})`);
-          heatG.addColorStop(1, 'rgba(65, 14, 8, 0.92)');
+          const pulse = 0.68 + 0.32 * Math.sin(t * (10 + prog * 14));
+          const heatG = ctx.createRadialGradient(0, 0, 2, 0, 0, g.radius * 1.12);
+          heatG.addColorStop(0, `rgba(255, 224, 130, ${(0.36 + prog * 0.54) * pulse})`);
+          heatG.addColorStop(0.55, `rgba(255, 108, 28, ${(0.28 + prog * 0.48) * pulse})`);
+          heatG.addColorStop(0.88, `rgba(180, 42, 10, ${0.22 + prog * 0.28})`);
+          heatG.addColorStop(1, 'rgba(65, 14, 8, 0)');
           ctx.fillStyle = heatG;
           ctx.beginPath();
-          ctx.arc(0, 0, pitR, 0, Math.PI * 2);
+          ctx.arc(0, 0, g.radius * 1.12, 0, Math.PI * 2);
           ctx.fill();
-
-          // Telegraph outer danger ring closing inward
-          ctx.strokeStyle = `rgba(255, 142, 52, ${0.42 + prog * 0.5})`;
-          ctx.lineWidth = 2.2;
-          ctx.setLineDash([7, 5]);
-          ctx.beginPath();
-          ctx.arc(0, 0, g.radius + 4, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.setLineDash([]);
         } else {
-          // Erupting blazing molten slag column visible through the bars!
+          // Erupting blazing molten slag column visible through the bars
           const boil = 0.86 + 0.14 * Math.sin(t * 22 + g.id);
           const lavaG = ctx.createRadialGradient(0, 0, 2, 0, 0, g.radius * 1.18);
           lavaG.addColorStop(0, '#fffce0');
-          lavaG.addColorStop(0.38, `rgba(255, 186, 56, ${boil})`);
-          lavaG.addColorStop(0.75, 'rgba(232, 68, 22, 0.9)');
+          lavaG.addColorStop(0.4, `rgba(255, 186, 56, ${boil})`);
+          lavaG.addColorStop(0.75, 'rgba(232, 68, 22, 0.86)');
           lavaG.addColorStop(1, 'rgba(232, 68, 22, 0)');
           ctx.fillStyle = lavaG;
           ctx.beginPath();
@@ -420,23 +504,58 @@ export class WastelandRenderer {
           ctx.stroke();
         }
 
-        // Additive upward thermal bloom when erupting so the hazard is unmissable!
-        if (g.phase === 'erupting') {
+        if (g.phase === 'heating') {
+          // Molten seepage glow + rising warning cinders through the bolted grate (zero dashed ring!)
+          const prog = 1 - Math.max(0, g.timer / Math.max(0.01, g.maxTimer));
+          const pulse = 0.72 + 0.28 * Math.sin(t * (12 + prog * 14) + g.id);
+          ctx.save();
           ctx.globalCompositeOperation = 'lighter';
-          const bloom = ctx.createRadialGradient(0, 0, 4, 0, 0, g.radius * 1.15);
-          bloom.addColorStop(0, 'rgba(255, 228, 138, 0.58)');
-          bloom.addColorStop(0.6, 'rgba(255, 96, 26, 0.34)');
-          bloom.addColorStop(1, 'rgba(255, 72, 16, 0)');
-          ctx.fillStyle = bloom;
-          ctx.beginPath();
-          ctx.arc(0, 0, g.radius * 1.15, 0, Math.PI * 2);
-          ctx.fill();
+          ctx.globalAlpha = prog * 0.52 * pulse;
+          ctx.drawImage(sprites.get('glow_coral'), -g.radius * 0.95, -g.radius * 0.95, g.radius * 1.9, g.radius * 1.9);
+          ctx.restore();
 
-          ctx.strokeStyle = 'rgba(255, 210, 110, 0.72)';
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.arc(0, 0, g.radius * (0.92 + 0.08 * Math.sin(t * 18 + g.id)), 0, Math.PI * 2);
-          ctx.stroke();
+          for (let i = 0; i < 7; i++) {
+            const p = (t * 1.35 + g.id * 0.31 + i * 0.21) % 1;
+            const sx = Math.cos(i * 2.4 + g.id) * g.radius * 0.55;
+            const sy = Math.sin(i * 1.9 + g.id) * g.radius * 0.42 - p * g.radius * 0.65;
+            ctx.fillStyle = `rgba(255, 205, 96, ${(1 - p) * (0.3 + prog * 0.68)})`;
+            ctx.fillRect(sx - 1.3, sy - 1.3, 2.6, 2.6);
+          }
+        } else if (g.phase === 'erupting') {
+          // 4-stage painted Metal-Slug roaring fire & billowing smoke erupting out of the grate!
+          const eruptProg = 1 - Math.max(0, g.timer / Math.max(0.01, g.maxTimer));
+          let fPhase: number;
+          if (eruptProg < 0.14) {
+            fPhase = eruptProg / 0.14;
+          } else if (eruptProg > 0.84) {
+            fPhase = 2 + (eruptProg - 0.84) / 0.16;
+          } else {
+            fPhase = 1 + ((eruptProg - 0.14) * 5.2) % 2;
+          }
+          const fade = eruptProg > 0.88 ? Math.max(0, (1 - eruptProg) / 0.12) : 1;
+
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = 0.42 * fade;
+          ctx.drawImage(sprites.get('glow_gold'), -g.radius * 1.15, -g.radius * 1.15, g.radius * 2.3, g.radius * 2.3);
+          ctx.restore();
+
+          const drew = this.drawFxSequence(
+            ctx,
+            FX_SLAG_FLAME,
+            g.radius * 2.35,
+            fPhase,
+            g.id * 0.8,
+            fade * 0.98,
+            true
+          );
+          if (!drew) {
+            ctx.globalCompositeOperation = 'lighter';
+            ctx.fillStyle = `rgba(255, 165, 52, ${0.45 * fade})`;
+            ctx.beginPath();
+            ctx.arc(0, 0, g.radius, 0, Math.PI * 2);
+            ctx.fill();
+          }
         }
         ctx.restore();
       }
@@ -581,36 +700,37 @@ export class WastelandRenderer {
             ctx.fillText('2× CHARGE', 0, -a.radius + 20);
           }
         } else {
-          // Violet Gravity Well bending bullets into orbital spirals
-          const wellG = ctx.createRadialGradient(0, 0, 4, 0, 0, a.radius);
-          wellG.addColorStop(0, 'rgba(12, 6, 26, 0.92)');
-          wellG.addColorStop(0.28, 'rgba(98, 52, 205, 0.42)');
-          wellG.addColorStop(0.68, 'rgba(148, 98, 255, 0.14)');
-          wellG.addColorStop(1, 'rgba(148, 98, 255, 0)');
-          ctx.fillStyle = wellG;
-          ctx.beginPath();
-          ctx.arc(0, 0, a.radius, 0, Math.PI * 2);
-          ctx.fill();
-
-          // Orbiting gravitational bend rings
-          ctx.strokeStyle = 'rgba(182, 134, 255, 0.48)';
-          ctx.lineWidth = 1.8;
-          for (let k = 0; k < 3; k++) {
-            const ang = a.spin * (1.2 + k * 0.45) + (k * Math.PI * 2) / 3;
-            const rr = a.radius * (0.38 + k * 0.24);
+          // Deep royal-indigo painted space-dust Gravity Well vortex (distinct from magenta Void Mortars)
+          const drewWell = this.drawFxSequence(
+            ctx,
+            FX_GRAVITY_WELL,
+            a.radius * 2.34,
+            t * 1.4 + a.id * 0.47,
+            a.spin * 0.55,
+            0.96,
+            true
+          );
+          if (!drewWell) {
+            const wellG = ctx.createRadialGradient(0, 0, 4, 0, 0, a.radius);
+            wellG.addColorStop(0, 'rgba(12, 6, 26, 0.92)');
+            wellG.addColorStop(0.35, 'rgba(72, 56, 175, 0.42)');
+            wellG.addColorStop(1, 'rgba(110, 96, 220, 0)');
+            ctx.fillStyle = wellG;
             ctx.beginPath();
-            ctx.arc(0, 0, rr, ang, ang + 1.7);
-            ctx.stroke();
+            ctx.arc(0, 0, a.radius, 0, Math.PI * 2);
+            ctx.fill();
           }
 
-          // Dark singularity pupil with crisp violet corona
-          ctx.fillStyle = '#090412';
-          ctx.beginPath();
-          ctx.arc(0, 0, 15, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.strokeStyle = '#d3a8ff';
-          ctx.lineWidth = 2.2;
-          ctx.stroke();
+          // Subtle inward-drifting star-dust motes
+          for (let i = 0; i < 6; i++) {
+            const prog = (t * 0.55 + a.id * 0.17 + i * 0.19) % 1;
+            const ang = i * 2.3 + a.id + prog * 3.1;
+            const dist = (1 - prog) * a.radius * 0.92 + a.radius * 0.16;
+            ctx.fillStyle = `rgba(195, 215, 255, ${Math.sin(prog * Math.PI) * 0.72})`;
+            ctx.beginPath();
+            ctx.arc(Math.cos(ang) * dist, Math.sin(ang) * dist, 1.3, 0, Math.PI * 2);
+            ctx.fill();
+          }
         }
         ctx.restore();
       }
@@ -843,16 +963,34 @@ export class WastelandRenderer {
 
   private drawShockwaveRipples(ctx: CanvasRenderingContext2D, state: RenderState): void {
     for (const r of state.particles.ripples) {
-      const t = r.age / r.duration;
+      const t = Math.min(1, r.age / Math.max(0.01, r.duration));
+      const fade = (1 - t) * (1 - t);
+      if (fade <= 0.01 || r.radius <= 1) continue;
       ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+
+      // Wide feathered outer shock bloom
       ctx.strokeStyle = r.color;
-      ctx.globalAlpha = (1 - t) * 0.35;
-      ctx.lineWidth = 2.5 * (1 - t) + 0.8;
-      ctx.setLineDash([12, 8]);
+      ctx.globalAlpha = fade * 0.22;
+      ctx.lineWidth = Math.max(4, (14 - t * 6));
       ctx.beginPath();
       ctx.arc(r.x, r.y, r.radius, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.setLineDash([]);
+
+      // Volumetric core shockwave band
+      ctx.globalAlpha = fade * 0.46;
+      ctx.lineWidth = Math.max(1.8, (5.5 - t * 2.5));
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, r.radius, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Hot luminous leading wavefront crest
+      ctx.strokeStyle = '#fff5e2';
+      ctx.globalAlpha = fade * 0.62;
+      ctx.lineWidth = Math.max(0.9, 1.8 * (1 - t));
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, Math.max(1, r.radius + 1), 0, Math.PI * 2);
+      ctx.stroke();
       ctx.restore();
     }
   }
@@ -863,34 +1001,46 @@ export class WastelandRenderer {
       ctx.translate(n.x, n.y);
 
       if (n.kind === 'overclock_ring') {
-        const pulse = 0.75 + 0.25 * Math.sin(realTime * 5);
-        ctx.fillStyle = 'rgba(69, 232, 216, 0.08)';
+        // Feathered translucent tactical energy field + smooth radar sweep cone + compass ticks
+        ctx.globalAlpha = 0.26;
+        ctx.drawImage(sprites.get('glow_cyan'), -n.radius * 1.08, -n.radius * 1.08, n.radius * 2.16, n.radius * 2.16);
+        ctx.globalAlpha = 1;
+
+        ctx.save();
+        ctx.rotate(realTime * 1.8);
+        const sweep = ctx.createRadialGradient(0, 0, 4, 0, 0, n.radius);
+        sweep.addColorStop(0, 'rgba(125, 235, 255, 0.26)');
+        sweep.addColorStop(1, 'rgba(56, 189, 248, 0)');
+        ctx.fillStyle = sweep;
         ctx.beginPath();
-        ctx.arc(0, 0, n.radius, 0, Math.PI * 2);
+        ctx.moveTo(0, 0);
+        ctx.arc(0, 0, n.radius, 0, 0.72);
+        ctx.closePath();
         ctx.fill();
+        ctx.restore();
+
+        // 8 crisp tactical compass ticks marking exact buff radius (no raw dashed ring)
+        ctx.strokeStyle = 'rgba(125, 235, 255, 0.68)';
+        ctx.lineWidth = 1.6;
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * Math.PI * 2;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * (n.radius - 6), Math.sin(a) * (n.radius - 6));
+          ctx.lineTo(Math.cos(a) * n.radius, Math.sin(a) * n.radius);
+          ctx.stroke();
+        }
 
         const padArt = sprites.getArt('deploy_overclock_pad');
         if (padArt) {
           ctx.save();
           ctx.rotate(realTime * 0.35);
-          ctx.globalAlpha = 0.9;
-          const sz = n.radius * 2.15;
+          ctx.globalAlpha = 0.92;
+          const sz = n.radius * 1.7;
           ctx.drawImage(padArt, -sz / 2, -sz / 2, sz, sz);
           ctx.restore();
         }
 
-        ctx.strokeStyle = `rgba(110, 240, 200, ${0.4 + pulse * 0.35})`;
-        ctx.lineWidth = 2;
-        ctx.setLineDash([10, 7]);
-        ctx.save();
-        ctx.rotate(-realTime * 0.7);
-        ctx.beginPath();
-        ctx.arc(0, 0, n.radius * 0.76, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
-        ctx.setLineDash([]);
-
-        ctx.fillStyle = 'rgba(222, 255, 224, 0.92)';
+        ctx.fillStyle = 'rgba(222, 255, 236, 0.94)';
         ctx.font = '800 9.5px "JetBrains Mono", monospace';
         ctx.textAlign = 'center';
         ctx.fillText('2× FOCUS', 0, 4);
@@ -918,16 +1068,34 @@ export class WastelandRenderer {
         ctx.fillRect(-20, 32, 40 * pct, 4);
       } else if (n.kind === 'pact_altar' && n.pactId) {
         const pact = PACTS[n.pactId];
-        ctx.fillStyle = 'rgba(227, 75, 66, 0.08)';
-        ctx.beginPath();
-        ctx.arc(0, 0, n.radius, 0, Math.PI * 2);
-        ctx.fill();
+        // Painted 2-stage swirling dark-crimson blood-smoke ritual aura (no flat crimson circle!)
+        const drewSeal = this.drawFxSequence(
+          ctx,
+          FX_PACT_SEAL,
+          n.radius * 2.45,
+          realTime * 1.4 + n.id * 0.37,
+          realTime * 0.22,
+          0.95,
+          true
+        );
+        if (!drewSeal) {
+          ctx.globalAlpha = 0.28;
+          ctx.drawImage(sprites.get('glow_coral'), -n.radius, -n.radius, n.radius * 2, n.radius * 2);
+          ctx.globalAlpha = 1;
+        }
 
+        // 4 subtle ground-anchored ritual boundary ticks showing exact activation footprint
         ctx.strokeStyle = pact.accent;
+        ctx.globalAlpha = 0.65;
         ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.arc(0, 0, n.radius, 0, Math.PI * 2);
-        ctx.stroke();
+        for (let i = 0; i < 4; i++) {
+          const a = i * (Math.PI * 0.5) + Math.PI * 0.25;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * (n.radius - 5), Math.sin(a) * (n.radius - 5));
+          ctx.lineTo(Math.cos(a) * (n.radius + 2), Math.sin(a) * (n.radius + 2));
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
 
         if (n.progress > 0.01) {
           ctx.strokeStyle = '#ffffff';
@@ -1067,88 +1235,159 @@ export class WastelandRenderer {
       ctx.translate(h.x, h.y);
 
       if (h.kind === 'acid_pool') {
-        // Organic multi-lobe bubbling caustic wasteland puddle!
-        ctx.globalAlpha = fade * 0.85;
-        ctx.drawImage(sprites.get('glow_emerald'), -h.radius * 1.15, -h.radius * 1.15, h.radius * 2.3, h.radius * 2.3);
+        // 4-stage painted Metal-Slug bubbling caustic slime puddle (zero flat vector ring!)
+        const breathe = 1 + Math.sin(realTime * 2.4 + h.id * 1.1) * 0.025;
+        const size = h.radius * 2.24 * breathe;
 
-        const traceLobe = (scale: number, wobble: number) => {
+        ctx.globalAlpha = fade * (h.evolved ? 0.52 : 0.38);
+        ctx.drawImage(sprites.get('glow_emerald'), -h.radius * 1.18, -h.radius * 1.18, h.radius * 2.36, h.radius * 2.36);
+
+        ctx.globalAlpha = 1;
+        const drew = this.drawFxSequence(
+          ctx,
+          FX_ACID_POOL,
+          size,
+          realTime * 1.7 + h.id * 0.67,
+          h.id * 1.37,
+          fade * 0.96,
+          true
+        );
+        if (!drew) {
+          ctx.globalAlpha = fade * 0.45;
+          ctx.fillStyle = '#4c9c2a';
           ctx.beginPath();
-          const steps = 28;
-          for (let s = 0; s <= steps; s++) {
-            const a = (s / steps) * Math.PI * 2;
-            const n =
-              1 +
-              0.11 * Math.sin(a * 3 + h.id * 1.7 + realTime * 1.6) +
-              0.07 * Math.cos(a * 5 - h.id * 0.9 - realTime * 2.2);
-            const r = h.radius * scale * (1 - wobble + wobble * n);
-            const px = Math.cos(a) * r;
-            const py = Math.sin(a) * r;
-            if (s === 0) ctx.moveTo(px, py);
-            else ctx.lineTo(px, py);
-          }
-          ctx.closePath();
-        };
+          ctx.arc(0, 0, h.radius, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (h.evolved) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = fade * (0.18 + 0.08 * Math.sin(realTime * 5 + h.id));
+          ctx.drawImage(sprites.get('glow_emerald'), -h.radius * 0.92, -h.radius * 0.92, h.radius * 1.84, h.radius * 1.84);
+          ctx.restore();
+        }
 
-        // Dark corroded sludge interior
-        traceLobe(0.96, 1.0);
-        const sludge = ctx.createRadialGradient(0, 0, h.radius * 0.12, 0, 0, h.radius);
-        sludge.addColorStop(0, 'rgba(18, 42, 16, 0.72)');
-        sludge.addColorStop(0.68, 'rgba(54, 118, 36, 0.56)');
-        sludge.addColorStop(1, 'rgba(128, 226, 86, 0.25)');
-        ctx.fillStyle = sludge;
-        ctx.fill();
-        ctx.strokeStyle = h.evolved ? '#b9ff72' : '#7ae352';
-        ctx.lineWidth = 1.8;
-        ctx.stroke();
-
-        // Rising & popping animated caustic gas bubbles!
-        for (let b = 0; b < 5; b++) {
-          const cycle = (realTime * (0.9 + (b % 3) * 0.25) + h.id * 0.37 + b * 0.21) % 1;
-          const ba = b * 1.38 + h.id;
-          const br = h.radius * (0.22 + ((b * 0.19 + 0.12) % 0.52));
-          const bx = Math.cos(ba) * br;
-          const by = Math.sin(ba) * br;
-          const bubR = (2.2 + cycle * 4.6) * (h.radius / 42);
-          ctx.globalAlpha = fade * (1 - cycle) * 0.78;
-          ctx.strokeStyle = '#d4ff9c';
-          ctx.lineWidth = 1.2;
+        // Subtle rising caustic vapor specks
+        for (let b = 0; b < 3; b++) {
+          const life = (realTime * (0.65 + b * 0.14) + h.id * 0.37 + b * 0.33) % 1;
+          const ba = b * 2.1 + h.id;
+          const br = h.radius * (0.22 + (b % 3) * 0.22);
+          const bx = Math.cos(ba) * br + Math.sin(realTime * 2.2 + b) * 3;
+          const by = Math.sin(ba) * br - life * 18;
+          ctx.fillStyle = h.evolved
+            ? `rgba(204, 255, 118, ${fade * (1 - life) * 0.52})`
+            : `rgba(170, 255, 92, ${fade * (1 - life) * 0.4})`;
           ctx.beginPath();
-          ctx.arc(bx, by, bubR, 0, Math.PI * 2);
-          ctx.stroke();
-          if (cycle < 0.75) {
-            ctx.fillStyle = 'rgba(218, 255, 170, 0.45)';
-            ctx.beginPath();
-            ctx.arc(bx - bubR * 0.3, by - bubR * 0.3, Math.max(0.8, bubR * 0.28), 0, Math.PI * 2);
-            ctx.fill();
-          }
+          ctx.arc(bx, by, 1.3 + (1 - life) * 1.2, 0, Math.PI * 2);
+          ctx.fill();
         }
         ctx.restore();
         continue;
       }
 
-      ctx.globalAlpha = fade * (h.kind === 'singularity' ? 0.9 : 0.68);
-      const glow = sprites.get(h.kind === 'rift' ? 'glow_cyan' : 'glow_magenta');
-      ctx.drawImage(glow, -h.radius * 1.1, -h.radius * 1.1, h.radius * 2.2, h.radius * 2.2);
+      if (h.kind === 'crater') {
+        // 4-stage painted cracked basalt impact basin with pulsing magenta magma fissures
+        const glowPulse = 0.26 + 0.1 * Math.sin(realTime * 3.8 + h.id);
+        ctx.globalAlpha = fade * glowPulse;
+        ctx.drawImage(sprites.get('glow_magenta'), -h.radius * 1.25, -h.radius * 1.25, h.radius * 2.5, h.radius * 2.5);
 
-      ctx.strokeStyle = h.color;
-      ctx.lineWidth = h.kind === 'singularity' ? 2.5 : 1.5;
-      ctx.beginPath();
-      ctx.arc(0, 0, h.radius, 0, Math.PI * 2);
-      ctx.stroke();
-
-      if (h.kind === 'singularity' || h.kind === 'rift') {
-        const spin = realTime * (h.kind === 'singularity' ? 5.5 : 3.2);
-        ctx.strokeStyle = '#ebe7dc';
-        ctx.lineWidth = 1.4;
-        for (let i = 0; i < 3; i++) {
-          const a = spin + (i * Math.PI * 2) / 3;
+        ctx.globalAlpha = 1;
+        const drew = this.drawFxSequence(
+          ctx,
+          FX_VOID_CRATER_PULSE,
+          h.radius * 2.4,
+          realTime * 2.1 + h.id * 0.53,
+          (h.id % 4) * (Math.PI * 0.5),
+          fade * 0.98,
+          true
+        );
+        if (!drew) {
+          ctx.globalAlpha = fade * 0.5;
+          ctx.fillStyle = '#3b154d';
           ctx.beginPath();
-          ctx.arc(0, 0, h.radius * 0.56, a, a + 0.85);
-          ctx.stroke();
+          ctx.arc(0, 0, h.radius, 0, Math.PI * 2);
+          ctx.fill();
         }
-        ctx.fillStyle = '#0e0c14';
+
+        // Tiny rising magenta magma embers
+        for (let i = 0; i < 4; i++) {
+          const life = (realTime * 0.9 + h.id * 0.29 + i * 0.26) % 1;
+          const ang = i * 1.65 + h.id;
+          const dist = h.radius * (0.18 + (i % 3) * 0.22);
+          const sx = Math.cos(ang) * dist;
+          const sy = Math.sin(ang) * dist - life * 20;
+          ctx.fillStyle = `rgba(248, 175, 255, ${fade * (1 - life) * 0.78})`;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 1.4 * (1 - life * 0.45), 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+        continue;
+      }
+
+      if (h.kind === 'singularity') {
+        // 4-stage rotating painted magenta-lavender plasma accretion vortex + pitch-black event horizon
+        const pulse = 1 + Math.sin(realTime * 4.2 + h.id) * 0.035;
+        ctx.globalAlpha = fade * (h.evolved ? 0.55 : 0.4);
+        ctx.drawImage(sprites.get('glow_magenta'), -h.radius * 1.22, -h.radius * 1.22, h.radius * 2.44, h.radius * 2.44);
+
+        ctx.globalAlpha = 1;
+        const drew = this.drawFxSequence(
+          ctx,
+          FX_SINGULARITY,
+          h.radius * 2.4 * pulse,
+          realTime * 2.8 + h.id * 0.41,
+          realTime * 1.15 + h.id,
+          fade * 0.98,
+          true
+        );
+        if (!drew) {
+          ctx.globalAlpha = fade * 0.85;
+          ctx.fillStyle = '#09030f';
+          ctx.beginPath();
+          ctx.arc(0, 0, h.radius * 0.35, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (h.evolved) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = fade * 0.22;
+          ctx.drawImage(sprites.get('glow_magenta'), -h.radius * 0.95, -h.radius * 0.95, h.radius * 1.9, h.radius * 1.9);
+          ctx.restore();
+        }
+
+        // Inward-spiraling debris motes pulled into the event horizon
+        for (let i = 0; i < 5; i++) {
+          const prog = (realTime * 0.85 + h.id * 0.23 + i * 0.2) % 1;
+          const ang = i * 2.1 + h.id + prog * 3.8;
+          const dist = (1 - prog) * h.radius * 0.95 + h.radius * 0.16;
+          ctx.fillStyle = `rgba(248, 210, 255, ${fade * Math.sin(prog * Math.PI) * 0.78})`;
+          ctx.beginPath();
+          ctx.arc(Math.cos(ang) * dist, Math.sin(ang) * dist, 1.3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+        continue;
+      }
+
+      // Chrono / Blink / Pulse Rifts — 4-stage painted jagged spacetime fracture
+      const riftPulse = 1 + Math.sin(realTime * 5.2 + h.id) * 0.03;
+      ctx.globalAlpha = fade * 0.38;
+      ctx.drawImage(sprites.get('glow_cyan'), -h.radius * 1.15, -h.radius * 1.15, h.radius * 2.3, h.radius * 2.3);
+
+      ctx.globalAlpha = 1;
+      const drewRift = this.drawFxSequence(
+        ctx,
+        FX_CHRONO_RIFT_PULSE,
+        h.radius * 2.18 * riftPulse,
+        realTime * 2.6 + h.id * 0.59,
+        (h.id * 0.9) % Math.PI,
+        fade * 0.99,
+        true
+      );
+      if (!drewRift) {
+        ctx.globalAlpha = fade * 0.8;
+        ctx.fillStyle = '#07131d';
         ctx.beginPath();
-        ctx.arc(0, 0, h.radius * 0.22, 0, Math.PI * 2);
+        ctx.arc(0, 0, h.radius * 0.32, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.restore();
@@ -1159,32 +1398,50 @@ export class WastelandRenderer {
     // Meteor Barrage: red-amber ground telegraph + incoming flaming painted warhead!
     const warheadArt = sprites.getArt('ord_mortar');
     for (const m of state.meteors) {
-      const progress = 1 - Math.max(0, m.timer / m.maxTimer);
+      const progress = 1 - Math.max(0, m.timer / Math.max(0.01, m.maxTimer));
       ctx.save();
       ctx.translate(m.x, m.y);
-      ctx.fillStyle = `rgba(255, 106, 38, ${0.12 + progress * 0.24})`;
-      ctx.beginPath();
-      ctx.arc(0, 0, m.radius, 0, Math.PI * 2);
-      ctx.fill();
 
-      // Dark-backed military target reticle
-      ctx.strokeStyle = '#180d0a';
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.arc(0, 0, m.radius, 0, Math.PI * 2);
-      ctx.stroke();
+      // Feathered scorched thermal ground glow (zero flat concentric circles!)
+      ctx.globalAlpha = 0.22 + progress * 0.48;
+      ctx.drawImage(sprites.get('glow_coral'), -m.radius * 1.15, -m.radius * 1.15, m.radius * 2.3, m.radius * 2.3);
+      ctx.globalAlpha = progress * 0.35;
+      ctx.drawImage(sprites.get('glow_gold'), -m.radius * 0.72, -m.radius * 0.72, m.radius * 1.44, m.radius * 1.44);
+      ctx.globalAlpha = 1;
 
-      ctx.strokeStyle = '#ff6a26';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.arc(0, 0, m.radius, 0, Math.PI * 2);
-      ctx.stroke();
+      // 4 inward-closing military rangefinder corner brackets locking onto exact blast radius
+      const lockR = m.radius * (1.26 - progress * 0.26);
+      const arm = Math.max(9, m.radius * 0.24);
+      const bracketColor = `rgba(255, ${Math.round(188 - progress * 98)}, 72, ${0.58 + progress * 0.4})`;
+      for (let i = 0; i < 4; i++) {
+        const a = i * (Math.PI * 0.5) + Math.PI * 0.25;
+        ctx.save();
+        ctx.translate(Math.cos(a) * lockR, Math.sin(a) * lockR);
+        ctx.rotate(a);
+        // Dark crisp backing stroke for high contrast on bright sectors
+        ctx.strokeStyle = 'rgba(18, 10, 8, 0.78)';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(0, -arm);
+        ctx.lineTo(0, 0);
+        ctx.lineTo(-arm, 0);
+        ctx.stroke();
+        // Hot orange-amber rangefinder bracket
+        ctx.strokeStyle = bracketColor;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.restore();
+      }
 
-      // Expanding inner detonation fill
-      ctx.strokeStyle = '#fff0b8';
-      ctx.lineWidth = 2.2;
+      // Crisp tactical crosshair reticle tightening at impact center
+      ctx.strokeStyle = `rgba(255, 232, 178, ${0.52 + progress * 0.45})`;
+      ctx.lineWidth = 1.3;
+      const c = 8 + (1 - progress) * 7;
       ctx.beginPath();
-      ctx.arc(0, 0, m.radius * progress, 0, Math.PI * 2);
+      ctx.moveTo(-c, 0); ctx.lineTo(-3, 0);
+      ctx.moveTo(3, 0); ctx.lineTo(c, 0);
+      ctx.moveTo(0, -c); ctx.lineTo(0, -3);
+      ctx.moveTo(0, 3); ctx.lineTo(0, c);
       ctx.stroke();
 
       // Growing drop shadow beneath descending artillery warhead
@@ -2108,10 +2365,66 @@ export class WastelandRenderer {
           e.radius * 3.9
         );
         ctx.globalAlpha = 1;
+      } else if (e.kind === 'hauler') {
+        // Warm golden reactor aura + trailing gold shard glitter motes (zero dashed ring!)
+        ctx.globalAlpha = 0.34 + 0.08 * Math.sin(realTime * 6 + e.id);
+        ctx.drawImage(
+          sprites.get('glow_gold'),
+          -e.radius * 1.9,
+          -e.radius * 1.9,
+          e.radius * 3.8,
+          e.radius * 3.8
+        );
+        ctx.globalAlpha = 1;
+        const backX = -Math.cos(e.angle);
+        const backY = -Math.sin(e.angle);
+        const perpX = -backY;
+        const perpY = backX;
+        for (let i = 0; i < 6; i++) {
+          const prog = (realTime * 0.9 + e.id * 0.21 + i * 0.17) % 1;
+          const drift = prog * e.radius * 2.2 + e.radius * 0.35;
+          const spread = Math.sin(i * 4.1 + e.id) * e.radius * 0.65;
+          const gx = backX * drift + perpX * spread;
+          const gy = backY * drift + perpY * spread;
+          const a = Math.sin(prog * Math.PI) * 0.88;
+          ctx.fillStyle = i % 2 ? `rgba(255, 240, 175, ${a})` : `rgba(251, 191, 36, ${a})`;
+          ctx.save();
+          ctx.translate(gx, gy);
+          ctx.rotate(realTime * 3.2 + i);
+          ctx.fillRect(-1.8, -1.8, 3.6, 3.6);
+          ctx.restore();
+        }
       }
+
+      if (e.corrodeTimer && e.corrodeTimer > 0) {
+        ctx.globalAlpha = 0.24;
+        ctx.drawImage(
+          sprites.get('glow_emerald'),
+          -e.radius * 1.7,
+          -e.radius * 1.7,
+          e.radius * 3.4,
+          e.radius * 3.4
+        );
+        ctx.globalAlpha = 1;
+      }
+      if (e.chillTimer && e.chillTimer > 0) {
+        ctx.globalAlpha = 0.24;
+        ctx.drawImage(
+          sprites.get('glow_cyan'),
+          -e.radius * 1.7,
+          -e.radius * 1.7,
+          e.radius * 3.4,
+          e.radius * 3.4
+        );
+        ctx.globalAlpha = 1;
+      }
+
+      const stunJitterX = e.stunTimer && e.stunTimer > 0 ? Math.sin(realTime * 48 + e.id) * 1.1 : 0;
+      const stunJitterY = e.stunTimer && e.stunTimer > 0 ? Math.cos(realTime * 53 + e.id) * 0.9 : 0;
 
       if (art) {
         ctx.save();
+        ctx.translate(stunJitterX, stunJitterY);
         ctx.rotate(rot);
         ctx.drawImage(art, -drawSize / 2, -drawSize / 2, drawSize, drawSize);
         if (e.hitFlash > 0.15) {
@@ -2123,69 +2436,112 @@ export class WastelandRenderer {
       } else {
         ctx.fillStyle = e.accent;
         ctx.beginPath();
-        ctx.arc(0, 0, e.radius, 0, Math.PI * 2);
+        ctx.arc(stunJitterX, stunJitterY, e.radius, 0, Math.PI * 2);
         ctx.fill();
       }
 
+      // Painted multi-frame AI status overlays hugging an open center (zero flat vector rings!)
+      const overlaySize = drawSize * 2.08;
+
       if (e.chillTimer && e.chillTimer > 0) {
-        ctx.strokeStyle = '#7ee8ff';
-        ctx.lineWidth = 1.8;
-        ctx.beginPath();
-        ctx.arc(0, 0, e.radius + 3, 0, Math.PI * 2);
-        ctx.stroke();
+        const drew = this.drawFxSequence(
+          ctx,
+          FX_STATUS_CHILL,
+          overlaySize,
+          realTime * 2.8 + e.id * 0.71,
+          0,
+          0.95,
+          true
+        );
+        if (!drew) {
+          ctx.strokeStyle = '#7ee8ff';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.arc(0, 0, e.radius + 3, 0, Math.PI * 2);
+          ctx.stroke();
+        }
       }
 
       if (e.corrodeTimer && e.corrodeTimer > 0) {
-        ctx.strokeStyle = '#78d65c';
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.arc(0, 0, e.radius + 5, 0, Math.PI * 2);
-        ctx.stroke();
+        const drew = this.drawFxSequence(
+          ctx,
+          FX_STATUS_CORRODE,
+          overlaySize,
+          realTime * 4.2 + e.id * 0.59,
+          0,
+          0.95,
+          false
+        );
+        if (!drew) {
+          ctx.strokeStyle = '#78d65c';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.arc(0, 0, e.radius + 5, 0, Math.PI * 2);
+          ctx.stroke();
+        }
       }
 
       if (e.primedTimer && e.primedTimer > 0) {
-        ctx.strokeStyle = '#e05fa8';
-        ctx.lineWidth = 1.6;
-        ctx.setLineDash([4, 4]);
-        ctx.beginPath();
-        ctx.arc(0, 0, e.radius + 6, realTime * 3, realTime * 3 + Math.PI * 2);
-        ctx.stroke();
-        ctx.setLineDash([]);
+        const pPulse = 1 + Math.sin(realTime * 8.5 + e.id) * 0.04;
+        ctx.save();
+        ctx.translate(0, -drawSize * 0.05);
+        const drew = this.drawFxSequence(
+          ctx,
+          FX_STATUS_VOLATILE,
+          overlaySize * 0.98 * pPulse,
+          realTime * 3.8 + e.id * 0.43,
+          0,
+          0.97,
+          true
+        );
+        ctx.restore();
+        if (!drew) {
+          ctx.strokeStyle = '#e05fa8';
+          ctx.lineWidth = 1.6;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.arc(0, 0, e.radius + 6, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
       }
 
       if (e.catalystMark && e.catalystMark > 0) {
-        ctx.strokeStyle = '#ff66cc';
-        ctx.lineWidth = 1.8;
-        const r = e.radius + 8;
-        ctx.save();
-        ctx.rotate(-realTime * 2.4);
-        ctx.beginPath();
-        for (let k = 0; k < 3; k++) {
-          const a = (k * Math.PI * 2) / 3;
-          if (k === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
-          else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+        const drew = this.drawFxSequence(
+          ctx,
+          FX_STATUS_CATALYST,
+          overlaySize * 1.04,
+          realTime * 2.8 + e.id * 0.63,
+          realTime * 1.45 + e.id,
+          0.97,
+          true
+        );
+        if (!drew) {
+          ctx.strokeStyle = '#ff66cc';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.arc(0, 0, e.radius + 7, 0, Math.PI * 2);
+          ctx.stroke();
         }
-        ctx.closePath();
-        ctx.stroke();
-        ctx.restore();
       }
 
       if (e.stunTimer && e.stunTimer > 0) {
-        ctx.strokeStyle = '#82c4e8';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(0, 0, e.radius + 4, realTime * 9, realTime * 9 + Math.PI * 1.1);
-        ctx.stroke();
-      }
-
-      if (e.kind === 'hauler') {
-        ctx.strokeStyle = '#f6c453';
-        ctx.lineWidth = 2;
-        ctx.setLineDash([6, 4]);
-        ctx.beginPath();
-        ctx.arc(0, 0, e.radius + 8, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.setLineDash([]);
+        const drew = this.drawFxSequence(
+          ctx,
+          FX_STATUS_STUN,
+          overlaySize * 1.04,
+          realTime * 10.5 + e.id * 0.89,
+          0,
+          0.98,
+          false
+        );
+        if (!drew) {
+          ctx.strokeStyle = '#82c4e8';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(0, 0, e.radius + 4, realTime * 9, realTime * 9 + Math.PI * 1.1);
+          ctx.stroke();
+        }
       }
 
       if (e.isElite) {
@@ -2243,12 +2599,29 @@ export class WastelandRenderer {
         ctx.lineWidth = 0.9;
         ctx.strokeRect(-bw / 2 - 0.5, barY - 0.5, bw + 1, barH + 1);
       } else if (e.kind === 'hauler') {
-        const bw = e.radius * 2.3;
+        // Framed gold Relic Hauler HP bar + crisp ◆ HAULER micro-badge (skulls stay Elite-only)
+        const bw = Math.max(46, e.radius * 2.4);
+        const barH = 4.5;
         const ratio = Math.max(0, Math.min(1, e.hp / Math.max(1, e.maxHp)));
-        ctx.fillStyle = 'rgba(0,0,0,0.75)';
-        ctx.fillRect(-bw / 2, e.radius + 10, bw, 3.5);
-        ctx.fillStyle = '#f6c453';
-        ctx.fillRect(-bw / 2, e.radius + 10, bw * ratio, 3.5);
+        const labelY = e.radius + 11;
+        const barY = e.radius + 16.5;
+
+        ctx.font = '800 8px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = 'rgba(10, 8, 6, 0.92)';
+        ctx.strokeText('◆ HAULER', 0, labelY);
+        ctx.fillStyle = '#fde68a';
+        ctx.fillText('◆ HAULER', 0, labelY);
+
+        ctx.fillStyle = 'rgba(10, 12, 16, 0.88)';
+        ctx.fillRect(-bw / 2 - 1, barY - 1, bw + 2, barH + 2);
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillRect(-bw / 2, barY, bw * ratio, barH);
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.85)';
+        ctx.lineWidth = 0.9;
+        ctx.strokeRect(-bw / 2 - 0.5, barY - 0.5, bw + 1, barH + 1);
       }
       ctx.restore();
     }
@@ -2951,53 +3324,71 @@ export class WastelandRenderer {
       ctx.save();
       ctx.translate(p.x, p.y);
 
-      const fillG = ctx.createRadialGradient(0, 0, r * 0.25, 0, 0, r);
-      fillG.addColorStop(0, 'rgba(92, 146, 255, 0.01)');
-      fillG.addColorStop(0.85, ecmSpecs.count >= 2 ? 'rgba(92, 146, 255, 0.09)' : 'rgba(92, 146, 255, 0.06)');
-      fillG.addColorStop(1, ecmSpecs.count >= 2 ? 'rgba(138, 178, 255, 0.2)' : 'rgba(123, 156, 245, 0.14)');
+      const fillG = ctx.createRadialGradient(0, 0, r * 0.2, 0, 0, r);
+      fillG.addColorStop(0, 'rgba(92, 168, 255, 0.02)');
+      fillG.addColorStop(0.72, ecmSpecs.count >= 2 ? 'rgba(86, 152, 255, 0.09)' : 'rgba(86, 152, 255, 0.06)');
+      fillG.addColorStop(1, 'rgba(92, 168, 255, 0)');
       ctx.fillStyle = fillG;
       ctx.beginPath();
       ctx.arc(0, 0, r, 0, Math.PI * 2);
       ctx.fill();
 
-      // Perimeter dashed ECM ring
-      ctx.strokeStyle = ecmSpecs.count >= 2 ? 'rgba(142, 182, 255, 0.44)' : 'rgba(123, 156, 245, 0.34)';
-      ctx.lineWidth = ecmSpecs.count >= 2 ? 1.8 : 1.4;
-      ctx.setLineDash([8, 6]);
-      ctx.beginPath();
-      ctx.arc(0, 0, r, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      // Expanding sonar sweep pulse (dual offset pulses when twin-mounted!)
-      const pulseR = 22 + es.jammerPulsePhase * (r - 22);
-      ctx.strokeStyle = `rgba(128, 184, 255, ${(1 - es.jammerPulsePhase) * 0.42})`;
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.arc(0, 0, pulseR, 0, Math.PI * 2);
-      ctx.stroke();
-
-      if (ecmSpecs.count >= 2) {
-        const phase2 = (es.jammerPulsePhase + 0.5) % 1;
-        const pulseR2 = 22 + phase2 * (r - 22);
-        ctx.strokeStyle = `rgba(128, 212, 255, ${(1 - phase2) * 0.34})`;
-        ctx.lineWidth = 1.5;
+      // Soft translucent radar sweep cone(s) instead of raw wireframe line
+      const drawSweepCone = (ang: number, alphaScale: number) => {
+        ctx.save();
+        ctx.rotate(ang - 0.58);
+        const cone = ctx.createRadialGradient(0, 0, 6, 0, 0, r);
+        cone.addColorStop(0, `rgba(130, 215, 255, ${0.2 * alphaScale})`);
+        cone.addColorStop(0.75, `rgba(92, 168, 255, ${0.09 * alphaScale})`);
+        cone.addColorStop(1, 'rgba(92, 168, 255, 0)');
+        ctx.fillStyle = cone;
         ctx.beginPath();
-        ctx.arc(0, 0, pulseR2, 0, Math.PI * 2);
+        ctx.moveTo(0, 0);
+        ctx.arc(0, 0, r, 0, 0.58);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      };
+      drawSweepCone(es.jammerAngle, 1);
+      if (ecmSpecs.count >= 2) {
+        drawSweepCone(es.jammerAngle2, 0.85);
+      }
+
+      // 12 crisp tactical perimeter range ticks marking exact ECM bubble (no raw dashed ring!)
+      ctx.strokeStyle = ecmSpecs.count >= 2 ? 'rgba(142, 205, 255, 0.52)' : 'rgba(125, 188, 255, 0.42)';
+      ctx.lineWidth = ecmSpecs.count >= 2 ? 1.7 : 1.4;
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        const tickLen = i % 3 === 0 ? 7 : 4.5;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * (r - tickLen), Math.sin(a) * (r - tickLen));
+        ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
         ctx.stroke();
       }
 
-      // Subtle radar sweep wedge line(s)
-      ctx.strokeStyle = 'rgba(130, 196, 255, 0.28)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(Math.cos(es.jammerAngle) * r, Math.sin(es.jammerAngle) * r);
+      // Soft volumetric expanding sonar sweep pulse (dual offset pulses when twin-mounted!)
+      const drawSonarPulse = (phase: number, alphaScale: number) => {
+        const pulseR = 22 + phase * (r - 22);
+        const fade = (1 - phase) * (1 - phase) * alphaScale;
+        if (fade <= 0.01) return;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle = `rgba(128, 196, 255, ${fade * 0.24})`;
+        ctx.lineWidth = 6 * (1 - phase * 0.5);
+        ctx.beginPath();
+        ctx.arc(0, 0, pulseR, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = `rgba(185, 230, 255, ${fade * 0.44})`;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(0, 0, pulseR, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      };
+      drawSonarPulse(es.jammerPulsePhase, 1);
       if (ecmSpecs.count >= 2) {
-        ctx.moveTo(0, 0);
-        ctx.lineTo(Math.cos(es.jammerAngle2) * r, Math.sin(es.jammerAngle2) * r);
+        drawSonarPulse((es.jammerPulsePhase + 0.5) % 1, 0.85);
       }
-      ctx.stroke();
       ctx.restore();
     }
 

@@ -135,6 +135,26 @@ class SpriteBank {
     this.loadArt('fx_exp_2', './art/fx_exp_2.png', false);
     this.loadArt('fx_exp_3', './art/fx_exp_3.png', false);
 
+    // Multi-frame hand-painted floor hazard, enemy status & sector zone VFX sequences
+    for (const [prefix, count] of [
+      ['fx_acid_pool', 4],
+      ['fx_void_crater', 4],
+      ['fx_singularity', 4],
+      ['fx_chrono_rift', 4],
+      ['fx_status_corrode', 4],
+      ['fx_status_chill', 4],
+      ['fx_status_stun', 4],
+      ['fx_status_volatile', 2],
+      ['fx_status_catalyst', 2],
+      ['fx_slag_flame', 4],
+      ['fx_gravity_well', 2],
+      ['fx_pact_seal', 2]
+    ] as const) {
+      for (let i = 0; i < count; i++) {
+        this.loadArt(`${prefix}_${i}`, `./art/${prefix}_${i}.png`, false);
+      }
+    }
+
     // Preload painterly seamless terrain floor tiles & rendered wreckage props!
     for (const sec of ['proving', 'drift', 'helix', 'furnace', 'singularity']) {
       this.loadArt(`tile_${sec}`, `./art/tile_${sec}.jpg`, false);
