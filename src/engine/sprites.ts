@@ -141,7 +141,7 @@ class SpriteBank {
       ['fx_void_crater', 4],
       ['fx_singularity', 4],
       ['fx_chrono_rift', 4],
-      ['fx_status_corrode', 4],
+      ['fx_status_corrode', 2],
       ['fx_status_chill', 4],
       ['fx_status_stun', 4],
       ['fx_status_volatile', 2],

@@ -111,12 +111,7 @@ const FX_CHRONO_RIFT_PULSE = [
   'fx_chrono_rift_3',
   'fx_chrono_rift_1'
 ] as const;
-const FX_STATUS_CORRODE = [
-  'fx_status_corrode_0',
-  'fx_status_corrode_1',
-  'fx_status_corrode_2',
-  'fx_status_corrode_3'
-] as const;
+const FX_STATUS_CORRODE = ['fx_status_corrode_0', 'fx_status_corrode_1'] as const;
 const FX_STATUS_CHILL = [
   'fx_status_chill_0',
   'fx_status_chill_1',
@@ -1236,12 +1231,12 @@ export class WastelandRenderer {
       ctx.translate(h.x, h.y);
 
       if (h.kind === 'acid_pool') {
-        // Direct 90-degree top-down stylized chemical swirl (F1 <-> F4 smooth liquid churn, rotation-invariant!)
-        const breathe = 1 + Math.sin(realTime * 2.4 + h.id * 1.1) * 0.025;
-        const size = h.radius * 2.24 * breathe;
-        const churnAngle = h.id * 1.37 + Math.sin(realTime * 0.9 + h.id) * 0.14;
+        // Direct 90-degree top-down radioactive caustic haze & fractures (rotation-invariant!)
+        const breathe = 1 + Math.sin(realTime * 2.2 + h.id * 1.1) * 0.025;
+        const size = h.radius * 2.48 * breathe;
+        const churnAngle = h.id * 1.37 + Math.sin(realTime * 0.8 + h.id) * 0.08;
 
-        ctx.globalAlpha = fade * (h.evolved ? 0.52 : 0.38);
+        ctx.globalAlpha = fade * (h.evolved ? 0.42 : 0.28);
         ctx.drawImage(sprites.get('glow_emerald'), -h.radius * 1.18, -h.radius * 1.18, h.radius * 2.36, h.radius * 2.36);
 
         ctx.globalAlpha = 1;
@@ -1249,7 +1244,7 @@ export class WastelandRenderer {
           ctx,
           FX_ACID_POOL,
           size,
-          realTime * 1.15 + h.id * 0.67,
+          realTime * 1.1 + h.id * 0.67,
           churnAngle,
           fade * 0.96,
           true,
@@ -2400,15 +2395,28 @@ export class WastelandRenderer {
       }
 
       if (e.corrodeTimer && e.corrodeTimer > 0) {
-        ctx.globalAlpha = 0.24;
-        ctx.drawImage(
-          sprites.get('glow_emerald'),
-          -e.radius * 1.7,
-          -e.radius * 1.7,
-          e.radius * 3.4,
-          e.radius * 3.4
+        // Hull-hugging radioactive caustic flare & sizzling sparks radiating right off the armor
+        const drewCorrode = this.drawFxSequence(
+          ctx,
+          FX_STATUS_CORRODE,
+          drawSize * 1.48,
+          realTime * 1.8 + e.id * 0.59,
+          realTime * 0.25 + e.id,
+          0.96,
+          true,
+          true
         );
-        ctx.globalAlpha = 1;
+        if (!drewCorrode) {
+          ctx.globalAlpha = 0.24;
+          ctx.drawImage(
+            sprites.get('glow_emerald'),
+            -e.radius * 1.7,
+            -e.radius * 1.7,
+            e.radius * 3.4,
+            e.radius * 3.4
+          );
+          ctx.globalAlpha = 1;
+        }
       }
       if (e.chillTimer && e.chillTimer > 0) {
         ctx.globalAlpha = 0.24;
@@ -2461,25 +2469,6 @@ export class WastelandRenderer {
           ctx.lineWidth = 1.6;
           ctx.beginPath();
           ctx.arc(0, 0, e.radius + 3, 0, Math.PI * 2);
-          ctx.stroke();
-        }
-      }
-
-      if (e.corrodeTimer && e.corrodeTimer > 0) {
-        const drew = this.drawFxSequence(
-          ctx,
-          FX_STATUS_CORRODE,
-          overlaySize,
-          realTime * 4.2 + e.id * 0.59,
-          0,
-          0.95,
-          false
-        );
-        if (!drew) {
-          ctx.strokeStyle = '#78d65c';
-          ctx.lineWidth = 1.6;
-          ctx.beginPath();
-          ctx.arc(0, 0, e.radius + 5, 0, Math.PI * 2);
           ctx.stroke();
         }
       }
