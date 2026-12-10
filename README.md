@@ -14,7 +14,7 @@ A hand-painted industrial bullet-hell roguelike built for iPhone (portrait one-t
   - **05 The Monolith** — **Gravity Wells** & golden **Chrono Rifts** that warp shots and double Focus charge.
 - **24 Pick-10 Loadout Modules, 20 Wildcard Relics, 8 Risk Pacts & 5 Stackable Modifiers**: Buildcraft across three saved presets (`A`, `B`, `C`) and crank difficulty for bonus Shards and Endless Overdrive.
 - **Armory Crates, Exact `1 IN N` Odds & Armory Forging**: Earn **Salvage** and **Classified Crates** from runs, Bosses, Relic Haulers, and Trials; open them with Shard-bought Salvage/Classified Keys for **21 Ship Coating Families** (Pattern Seeds `#000–#999`, Float Wear `0.0000–0.9999`, rare Striker rolls), **8 Trails**, and **8 Focus Auras**, with exact `1 IN N` rarity display and **5→1 Armory Forging**.
-- **iOS Native Ready**: `WKWebView` bundle, tactile haptic feedback, ambient game audio mixing (play alongside Spotify/Apple Music), iCloud KVS save sync, Game Center leaderboards & achievements, and optional rewarded AdMob Scanner Boost (zero forced ads, zero IAP).
+- **iOS Native Ready**: `WKWebView` bundle, tactile haptic feedback, ambient game audio mixing (play alongside Spotify/Apple Music), iCloud KVS save sync, Game Center leaderboards & achievements, and optional rewarded AdMob offers (Scanner Boost, Free Salvage Key, Double Shards — zero forced ads, zero IAP).
 
 ## Release & Testing
 - **App Store / TestFlight Guide**: See [APPSTORE_RELEASE.md](./APPSTORE_RELEASE.md) for the complete submission checklist, copy-paste store listing metadata, Game Center IDs, and no-Mac signing setup.

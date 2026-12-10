@@ -32,20 +32,26 @@ import {
 import {
   AD_BOOST_RUN_COUNT,
   applyCrateDrop,
+  applyRewardedAdOffer,
   buyCrateKey,
+  canOfferFreeSalvageKey,
   clearActivePreset,
   equipCoating,
   equipEffectItem,
   executeEffectTradeUp,
   executeTradeUp,
   exportSaveCode,
+  getDoubleShardsReward,
   getEquippedAuraItem,
   getEquippedCoating,
   getEquippedTrailItem,
   getRemainingAdBoostsToday,
-  grantCrateBoost,
+  getRemainingAdDoublesToday,
+  getRemainingAdFreeKeysToday,
   importSaveCode,
   MAX_AD_BOOSTS_PER_DAY,
+  MAX_AD_DOUBLES_PER_DAY,
+  MAX_AD_FREE_KEYS_PER_DAY,
   MILESTONES,
   persistMetaSave,
   resetMetaSave,
@@ -82,6 +88,7 @@ import {
   OwnedPassive,
   OwnedWeapon,
   RelicId,
+  RewardedAdOffer,
   RunStats,
   SectorId,
   SkinId,
@@ -177,6 +184,9 @@ export class OverlayController {
   private newsOpen = false;
   private newsFilter: 'all' | 'announcement' | 'patch' = 'all';
   private adBusy = false;
+  private lastRunEnd: { isVictory: boolean; stats: RunStats } | null = null;
+  private doubledRunIds = new Set<string>();
+  private doubledRunInfo = new Map<string, { amount: number; onVictory: boolean }>();
   private manualOpen = false;
   private manualPage = 0;
   private privacyOpen = false;
@@ -258,7 +268,100 @@ export class OverlayController {
   refreshExternalState(): void {
     if (this.currentPhase === 'menu' && !this.reelItems && this.saveModalMode === 'none') {
       this.renderHub(true);
+    } else if ((this.currentPhase === 'gameover' || this.currentPhase === 'victory') && this.lastRunEnd) {
+      this.renderRunEnd(this.lastRunEnd.isVictory, this.lastRunEnd.stats);
     }
+  }
+
+  handleLateAdReward(offer: RewardedAdOffer): void {
+    this.applyAdOfferReward(offer, { isLate: true });
+  }
+
+  private applyAdOfferReward(
+    offer: RewardedAdOffer,
+    opts: { isLate: boolean; preview?: boolean }
+  ): void {
+    const res = applyRewardedAdOffer(this.save, offer, this.doubledRunIds);
+    if (!res.granted) return;
+
+    sound.playLevelUp();
+    bridge.haptic('success');
+
+    if (offer.kind === 'scanner_boost') {
+      this.showToast(
+        opts.isLate
+          ? 'Scanner boost granted'
+          : opts.preview
+            ? `Preview boost: +50% crates (${AD_BOOST_RUN_COUNT} runs)`
+            : `Scanner boost active (${AD_BOOST_RUN_COUNT} runs)`
+      );
+      if (this.currentPhase === 'menu' && !this.reelItems && this.saveModalMode === 'none') {
+        this.renderHub(true);
+      }
+      return;
+    }
+
+    if (offer.kind === 'double_shards') {
+      const bonus = res.amount ?? 0;
+      const onThisRunScreen =
+        (this.currentPhase === 'gameover' || this.currentPhase === 'victory') &&
+        Boolean(this.lastRunEnd && this.lastRunEnd.stats.runId === offer.runId);
+      const onVictory = onThisRunScreen && this.lastRunEnd ? this.lastRunEnd.isVictory : false;
+      this.doubledRunInfo.set(offer.runId, { amount: bonus, onVictory });
+      this.showToast(opts.preview ? `Preview: +${bonus} Shards added` : `+${bonus} Shards added`);
+      if (onThisRunScreen && this.lastRunEnd) {
+        this.renderRunEnd(this.lastRunEnd.isVictory, this.lastRunEnd.stats);
+      } else if (this.currentPhase === 'menu' && !this.reelItems && this.saveModalMode === 'none') {
+        this.renderHub(true);
+      }
+      return;
+    }
+
+    // Free Salvage key: open immediately when still on the crate screen; otherwise just bank the key & toast.
+    const onCratesScreen =
+      this.currentPhase === 'menu' &&
+      this.tab === 'armory' &&
+      this.armorySub === 'crates' &&
+      !this.reelItems &&
+      this.saveModalMode === 'none';
+    if (!opts.isLate && onCratesScreen && this.save.standardCrates > 0) {
+      this.beginCrateRoll('standard');
+      return;
+    }
+    this.showToast('+1 free Salvage key');
+    if (this.currentPhase === 'menu' && !this.reelItems && this.saveModalMode === 'none') {
+      this.renderHub(true);
+    }
+  }
+
+  private startRewardedAdOffer(offer: RewardedAdOffer): void {
+    if (this.adBusy) return;
+    this.adBusy = true;
+    bridge.haptic('light');
+    if (this.currentPhase === 'menu' && !this.reelItems) {
+      this.renderHub(true);
+    } else if ((this.currentPhase === 'gameover' || this.currentPhase === 'victory') && this.lastRunEnd) {
+      this.renderRunEnd(this.lastRunEnd.isVictory, this.lastRunEnd.stats);
+    }
+
+    bridge.requestRewardedAd(offer).then((res) => {
+      this.adBusy = false;
+      let granted = false;
+      if (res.ok && res.rewarded) {
+        this.applyAdOfferReward(res.offer ?? offer, { isLate: false, preview: res.preview });
+        granted = true;
+      } else if (res.reason && res.reason !== 'dismissed') {
+        bridge.haptic('warning');
+        this.showToast(res.reason);
+      }
+      if (!granted) {
+        if (this.currentPhase === 'menu' && !this.reelItems && this.saveModalMode === 'none') {
+          this.renderHub(true);
+        } else if ((this.currentPhase === 'gameover' || this.currentPhase === 'victory') && this.lastRunEnd) {
+          this.renderRunEnd(this.lastRunEnd.isVictory, this.lastRunEnd.stats);
+        }
+      }
+    });
   }
 
   showToast(message: string): void {
@@ -310,6 +413,7 @@ export class OverlayController {
     this.cancelCanvasHydration();
 
     if (phase === 'playing') {
+      this.lastRunEnd = null;
       this.settingsOpen = false;
       this.newsOpen = false;
       this.manualOpen = false;
@@ -323,6 +427,7 @@ export class OverlayController {
       return;
     }
     if (phase === 'menu') {
+      this.lastRunEnd = null;
       this.browsingSectorIdx = Math.max(0, SECTOR_ORDER.indexOf(this.save.selectedSector));
       this.renderHub();
       return;
@@ -813,8 +918,29 @@ export class OverlayController {
 
     const boostRuns = this.save.crateBoostRunsLeft;
     const boostsLeftToday = getRemainingAdBoostsToday(this.save);
+    const freeKeysLeftToday = getRemainingAdFreeKeysToday(this.save);
+    const showFreeKeyOffer = canOfferFreeSalvageKey(this.save);
     const nativeAds = bridge.isNativeAdsEnabled();
     const adReady = bridge.isRewardedAdReady();
+    const freeKeyBtnText = this.adBusy
+      ? 'Loading...'
+      : nativeAds && !adReady
+        ? 'Load ad · open 1 crate'
+        : 'Watch ad · open 1 crate';
+    const freeKeyHtml = showFreeKeyOffer
+      ? `
+          <button class="ad-offer-btn" id="btn-ad-free-key" ${this.adBusy ? 'disabled' : ''}>
+            <span class="ad-offer-left">
+              ${svgIcon('play', 11, 'var(--gold)')}
+              <span>${freeKeyBtnText}</span>
+            </span>
+            <span class="ad-offer-right">
+              <span class="boost-meta-tag">${freeKeysLeftToday}/${MAX_AD_FREE_KEYS_PER_DAY} today</span>
+              ${!nativeAds ? '<span class="boost-meta-tag">Preview</span>' : ''}
+            </span>
+          </button>
+        `
+      : '';
 
     let boostHtml = '';
     if (boostRuns > 0) {
@@ -916,6 +1042,7 @@ export class OverlayController {
               <span>${SALVAGE_KEY_COST.toLocaleString()}</span>
             </button>
           </div>
+          ${freeKeyHtml}
         </div>
 
         <div class="crate-block">
@@ -1714,7 +1841,7 @@ export class OverlayController {
           <div class="modal-head"><div class="modal-title">Privacy</div></div>
           <div class="manual-card">
             <div class="manual-points">
-              <div class="manual-point"><strong>Optional rewarded ads only.</strong> Flak.io never shows banner or forced ads. If you tap Watch ad for a Scanner Boost, Google AdMob serves a rewarded video. You can decline Apple's tracking prompt or update regional ad consent choices at any time and still play the full game.</div>
+              <div class="manual-point"><strong>Optional rewarded ads only.</strong> Flak.io never shows banner or forced ads. Google AdMob serves a rewarded video only when you choose one of three optional buttons: Armory &rarr; Scanner Boost, Armory &rarr; Free Salvage Key, or Run Results &rarr; Double Shards. You can decline Apple's tracking prompt or update regional ad consent choices at any time and still play the full game.</div>
               <div class="manual-point"><strong>Local &amp; iCloud saves.</strong> Your progress is stored on your device. On App Store builds signed into iCloud, Apple iCloud Key-Value Storage keeps your save synced privately across your own devices.</div>
               <div class="manual-point"><strong>Game Center (optional).</strong> When signed into Apple Game Center, high scores and trial achievements sync directly with Apple's Game Center service.</div>
               <div class="manual-point"><strong>Contact &amp; deletion.</strong> Wipe local progress anytime via Settings &rarr; Reset, or email <strong>pearce.byrnes@gmail.com</strong> with privacy questions.</div>
@@ -1771,7 +1898,11 @@ export class OverlayController {
       const cost = kind === 'standard' ? SALVAGE_KEY_COST : CLASSIFIED_KEY_COST;
       const label = kind === 'standard' ? 'Salvage' : 'Classified';
       bridge.haptic('warning');
-      this.showToast(`Buy a ${label} key (${cost.toLocaleString()} shards)`);
+      if (kind === 'standard' && canOfferFreeSalvageKey(this.save)) {
+        this.showToast(`Buy a Salvage key (${cost.toLocaleString()} shards) or watch an ad below`);
+      } else {
+        this.showToast(`Buy a ${label} key (${cost.toLocaleString()} shards)`);
+      }
       return;
     }
 
@@ -2283,27 +2414,14 @@ export class OverlayController {
       if (this.adBusy || this.save.crateBoostRunsLeft > 0 || getRemainingAdBoostsToday(this.save) <= 0) {
         return;
       }
-      this.adBusy = true;
-      bridge.haptic('light');
-      this.renderHub(true);
-      bridge.requestRewardedAd().then((res) => {
-        this.adBusy = false;
-        if (res.ok && res.rewarded) {
-          if (grantCrateBoost(this.save)) {
-            sound.playLevelUp();
-            bridge.haptic('success');
-            this.showToast(
-              res.preview
-                ? `Preview boost: +50% crates (${AD_BOOST_RUN_COUNT} runs)`
-                : `Scanner boost active (${AD_BOOST_RUN_COUNT} runs)`
-            );
-          }
-        } else if (res.reason && res.reason !== 'dismissed') {
-          bridge.haptic('warning');
-          this.showToast(res.reason);
-        }
-        if (this.currentPhase === 'menu' && !this.reelItems) this.renderHub(true);
-      });
+      this.startRewardedAdOffer({ kind: 'scanner_boost' });
+    });
+
+    this.container.querySelector('#btn-ad-free-key')?.addEventListener('click', () => {
+      if (this.adBusy || !canOfferFreeSalvageKey(this.save)) {
+        return;
+      }
+      this.startRewardedAdOffer({ kind: 'free_salvage_key' });
     });
 
     this.container.querySelector('#btn-settings')?.addEventListener('click', () => {
@@ -3183,27 +3301,72 @@ export class OverlayController {
   }
 
   private renderRunEnd(isVictory: boolean, stats?: RunStats): void {
-    const st = stats ?? {
-      elapsed: 0,
-      score: 0,
-      kills: 0,
-      grazes: 0,
-      bestGrazeCombo: 0,
-      bossesDefeated: 0,
-      shardsEarned: 0,
-      cratesEarned: 0,
-      relicCratesEarned: 0,
-      sectorId: this.save.selectedSector,
-      vesselId: this.save.selectedVessel,
-      coreId: this.save.selectedCore,
-      skinId: this.save.selectedSkin,
-      heatCount: 0,
-      weapons: [],
-      relics: [],
-      weaponDamage: {},
-      endlessMode: false,
-      victory: false
-    };
+    const st: RunStats = stats
+      ? stats.runId
+        ? stats
+        : { ...stats, runId: `r_end_${Date.now().toString(36)}` }
+      : {
+          runId: `r_empty_${Date.now().toString(36)}`,
+          elapsed: 0,
+          score: 0,
+          kills: 0,
+          grazes: 0,
+          bestGrazeCombo: 0,
+          bossesDefeated: 0,
+          shardsEarned: 0,
+          cratesEarned: 0,
+          relicCratesEarned: 0,
+          sectorId: this.save.selectedSector,
+          vesselId: this.save.selectedVessel,
+          coreId: this.save.selectedCore,
+          skinId: this.save.selectedSkin,
+          heatCount: 0,
+          weapons: [],
+          relics: [],
+          weaponDamage: {},
+          endlessMode: false,
+          victory: false
+        };
+    this.lastRunEnd = { isVictory, stats: st };
+
+    const runId = st.runId!;
+    const alreadyDoubled = this.doubledRunIds.has(runId);
+    const doubledEntry = this.doubledRunInfo.get(runId);
+    const doubledOnThisScreen = Boolean(doubledEntry && doubledEntry.onVictory === isVictory);
+    const doubledBonusHere = doubledOnThisScreen && doubledEntry ? doubledEntry.amount : 0;
+    const displayShards = st.shardsEarned + doubledBonusHere;
+    const doubleOfferAmount = getDoubleShardsReward(st.shardsEarned);
+    const doublesLeftToday = getRemainingAdDoublesToday(this.save);
+    const canOfferDouble = !alreadyDoubled && doubleOfferAmount > 0 && doublesLeftToday > 0;
+    const nativeAds = bridge.isNativeAdsEnabled();
+    const adReady = bridge.isRewardedAdReady();
+    const doubleBtnText = this.adBusy
+      ? 'Loading...'
+      : nativeAds && !adReady
+        ? `Load ad · +${doubleOfferAmount} Shards`
+        : `Watch ad · +${doubleOfferAmount} Shards`;
+    const doubleShardsHtml =
+      doubledBonusHere > 0
+        ? `
+          <div class="ad-offer-done" id="ad-double-done">
+            ${artIconImg('shard', 13)}
+            <span>Doubled · +${doubledBonusHere} Shards added</span>
+          </div>
+        `
+        : canOfferDouble
+          ? `
+          <button class="ad-offer-btn" id="btn-ad-double-shards" ${this.adBusy ? 'disabled' : ''}>
+            <span class="ad-offer-left">
+              ${svgIcon('play', 11, 'var(--gold)')}
+              <span>${doubleBtnText}</span>
+            </span>
+            <span class="ad-offer-right">
+              <span class="boost-meta-tag">${doublesLeftToday}/${MAX_AD_DOUBLES_PER_DAY} today</span>
+              ${!nativeAds ? '<span class="boost-meta-tag">Preview</span>' : ''}
+            </span>
+          </button>
+        `
+          : '';
 
     const coating = getEquippedCoating(this.save);
     const totalRunCrates = st.cratesEarned + st.relicCratesEarned;
@@ -3280,7 +3443,7 @@ export class OverlayController {
             <div style="display:flex;align-items:center;gap:8px">
               ${totalRunCrates > 0 ? `<span class="crate-trigger">+${totalRunCrates} ${totalRunCrates === 1 ? 'crate' : 'crates'}</span>` : ''}
               <span class="currency-readout" style="color:var(--gold)">
-                ${artIconImg('shard', 14)} +${st.shardsEarned}
+                ${artIconImg('shard', 14)} +${displayShards}
               </span>
             </div>
           </div>
@@ -3326,6 +3489,8 @@ export class OverlayController {
 
           ${dmgHtml}
 
+          ${doubleShardsHtml}
+
           ${
             isVictory
               ? `<button class="battle-btn" id="btn-endless">Continue endless</button>`
@@ -3337,6 +3502,12 @@ export class OverlayController {
     `;
 
     this.hydrateVisualCanvases();
+    this.container.querySelector('#btn-ad-double-shards')?.addEventListener('click', () => {
+      if (this.adBusy || this.doubledRunIds.has(runId) || doubleOfferAmount <= 0 || getRemainingAdDoublesToday(this.save) <= 0) {
+        return;
+      }
+      this.startRewardedAdOffer({ kind: 'double_shards', amount: doubleOfferAmount, runId });
+    });
     this.container.querySelector('#btn-endless')?.addEventListener('click', () => this.actions.onContinueEndless());
     this.container.querySelector('#btn-retry')?.addEventListener('click', () => this.actions.onStartRun());
     this.container.querySelector('#btn-home')!.addEventListener('click', () => {

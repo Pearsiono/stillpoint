@@ -1,9 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import {
+  applyRewardedAdOffer,
+  canOfferFreeSalvageKey,
   exportSaveCode,
+  getDoubleShardsReward,
   getRemainingAdBoostsToday,
+  getRemainingAdDoublesToday,
+  getRemainingAdFreeKeysToday,
+  grantCrateBoost,
+  grantDoubleShardsReward,
+  grantFreeSalvageKey,
   importSaveCode,
   MAX_AD_BOOSTS_PER_DAY,
+  MAX_AD_DOUBLE_SHARDS,
+  MAX_AD_DOUBLES_PER_DAY,
+  MAX_AD_FREE_KEYS_PER_DAY,
+  MIN_AD_DOUBLE_SHARDS,
   mergeSaves,
   parseMetaSaveJson,
   persistMetaSave,
@@ -403,5 +415,251 @@ describe('Save ids: saves from different origins are blended, never replaced', (
 
     const crafted = { ...rawOld, saveLineageId: '"><img src=x onerror=alert(1)>' };
     expect(parseMetaSaveJson(JSON.stringify(crafted))!.saveLineageId).toBeUndefined();
+  });
+});
+
+describe('Optional rewarded-ad offers (Scanner boost, Double Shards, Free Salvage key)', () => {
+  it('enforces daily limits, shared-day reset, rollback protection, and far-future healing across all three counters', () => {
+    expect(MAX_AD_BOOSTS_PER_DAY).toBe(3);
+    expect(MAX_AD_DOUBLES_PER_DAY).toBe(3);
+    expect(MAX_AD_DOUBLE_SHARDS).toBe(400);
+    expect(MIN_AD_DOUBLE_SHARDS).toBe(50);
+    expect(MAX_AD_FREE_KEYS_PER_DAY).toBe(1);
+
+    const day1 = new Date(2026, 11, 10, 12, 0, 0);
+    const day0 = new Date(2026, 11, 9, 12, 0, 0);
+    const day2 = new Date(2026, 11, 11, 12, 0, 0);
+
+    const save = makeBaseSave({
+      adBoostDayKey: '2026-12-10',
+      adBoostsUsedToday: 0,
+      adDoublesUsedToday: 0,
+      adFreeKeysUsedToday: 0,
+      shards: 0,
+      keys: 0,
+      standardCrates: 2
+    });
+
+    // Exhaust all 3 Scanner boosts
+    for (let i = 0; i < MAX_AD_BOOSTS_PER_DAY; i++) {
+      save.crateBoostRunsLeft = 0;
+      expect(grantCrateBoost(save, day1)).toBe(true);
+    }
+    expect(grantCrateBoost(save, day1)).toBe(false);
+    expect(getRemainingAdBoostsToday(save, day1)).toBe(0);
+
+    // Exhaust all 3 Double Shards
+    for (let i = 0; i < MAX_AD_DOUBLES_PER_DAY; i++) {
+      expect(grantDoubleShardsReward(save, 120, day1)).toBe(120);
+    }
+    expect(grantDoubleShardsReward(save, 120, day1)).toBe(0);
+    expect(getRemainingAdDoublesToday(save, day1)).toBe(0);
+
+    // Exhaust the 1 Free Salvage key
+    expect(grantFreeSalvageKey(save, day1)).toBe(true);
+    expect(grantFreeSalvageKey(save, day1)).toBe(false);
+    expect(getRemainingAdFreeKeysToday(save, day1)).toBe(0);
+
+    // Setting the clock backward 1 day must NOT refill any counter
+    expect(getRemainingAdBoostsToday(save, day0)).toBe(0);
+    expect(getRemainingAdDoublesToday(save, day0)).toBe(0);
+    expect(getRemainingAdFreeKeysToday(save, day0)).toBe(0);
+
+    // Next real day resets ALL three counters cleanly
+    expect(getRemainingAdBoostsToday(save, day2)).toBe(MAX_AD_BOOSTS_PER_DAY);
+    expect(getRemainingAdDoublesToday(save, day2)).toBe(MAX_AD_DOUBLES_PER_DAY);
+    expect(getRemainingAdFreeKeysToday(save, day2)).toBe(MAX_AD_FREE_KEYS_PER_DAY);
+    // Granting one offer on day2 rolls over and zeroes the other two counters too
+    save.crateBoostRunsLeft = 0;
+    expect(grantCrateBoost(save, day2)).toBe(true);
+    expect(save.adBoostDayKey).toBe('2026-12-11');
+    expect(save.adBoostsUsedToday).toBe(1);
+    expect(save.adDoublesUsedToday).toBe(0);
+    expect(save.adFreeKeysUsedToday).toBe(0);
+
+    // Far-future date heals to today (blocked today, unlocked tomorrow) for all three counters
+    const futureSave = makeBaseSave({
+      adBoostDayKey: '2099-05-01',
+      adBoostsUsedToday: MAX_AD_BOOSTS_PER_DAY,
+      adDoublesUsedToday: MAX_AD_DOUBLES_PER_DAY,
+      adFreeKeysUsedToday: MAX_AD_FREE_KEYS_PER_DAY
+    });
+    expect(getRemainingAdDoublesToday(futureSave, day1)).toBe(0);
+    expect(futureSave.adBoostDayKey).toBe('2026-12-10');
+    expect(getRemainingAdFreeKeysToday(futureSave, day1)).toBe(0);
+    expect(getRemainingAdBoostsToday(futureSave, day2)).toBe(MAX_AD_BOOSTS_PER_DAY);
+    expect(getRemainingAdDoublesToday(futureSave, day2)).toBe(MAX_AD_DOUBLES_PER_DAY);
+    expect(getRemainingAdFreeKeysToday(futureSave, day2)).toBe(MAX_AD_FREE_KEYS_PER_DAY);
+  });
+
+  it('merges daily counters by taking max per offer on the same day and taking the later day across different days', () => {
+    const devA = makeBaseSave({
+      adBoostDayKey: '2026-12-10',
+      adBoostsUsedToday: 2,
+      adDoublesUsedToday: 1,
+      adFreeKeysUsedToday: 0,
+      saveRevision: 10
+    });
+    const devB = makeBaseSave({
+      saveLineageId: devA.saveLineageId,
+      adBoostDayKey: '2026-12-10',
+      adBoostsUsedToday: 1,
+      adDoublesUsedToday: 3,
+      adFreeKeysUsedToday: 1,
+      saveRevision: 4
+    });
+
+    const sameDayAB = mergeSaves(devA, devB);
+    const sameDayBA = mergeSaves(devB, devA);
+    for (const m of [sameDayAB, sameDayBA]) {
+      expect(m.adBoostDayKey).toBe('2026-12-10');
+      expect(m.adBoostsUsedToday).toBe(2);
+      expect(m.adDoublesUsedToday).toBe(3);
+      expect(m.adFreeKeysUsedToday).toBe(1);
+    }
+
+    // Later day wins even when the earlier day has a higher saveRevision and higher counts
+    const nextDay = makeBaseSave({
+      saveLineageId: devA.saveLineageId,
+      adBoostDayKey: '2026-12-11',
+      adBoostsUsedToday: 0,
+      adDoublesUsedToday: 1,
+      adFreeKeysUsedToday: 0,
+      saveRevision: 2
+    });
+    const diffDay1 = mergeSaves(devA, nextDay);
+    const diffDay2 = mergeSaves(nextDay, devA);
+    for (const m of [diffDay1, diffDay2]) {
+      expect(m.adBoostDayKey).toBe('2026-12-11');
+      expect(m.adBoostsUsedToday).toBe(0);
+      expect(m.adDoublesUsedToday).toBe(1);
+      expect(m.adFreeKeysUsedToday).toBe(0);
+    }
+  });
+
+  it('caps Double Shards at ceiling, blocks doubling the same run twice, and honours late rewards for recorded offers', () => {
+    expect(getDoubleShardsReward(49)).toBe(0);
+    expect(getDoubleShardsReward(50)).toBe(50);
+    expect(getDoubleShardsReward(240)).toBe(240);
+    expect(getDoubleShardsReward(1450)).toBe(MAX_AD_DOUBLE_SHARDS);
+
+    const day = new Date(2026, 11, 10, 14, 0, 0);
+    const save = makeBaseSave({ shards: 100, keys: 0, standardCrates: 1, adBoostDayKey: '2026-12-10' });
+    const doubledRuns = new Set<string>();
+
+    // First grant applies the ceiling and records runId
+    const r1 = applyRewardedAdOffer(
+      save,
+      { kind: 'double_shards', amount: 900, runId: 'run_1' },
+      doubledRuns,
+      day
+    );
+    expect(r1).toEqual({ granted: true, amount: MAX_AD_DOUBLE_SHARDS });
+    expect(save.shards).toBe(100 + MAX_AD_DOUBLE_SHARDS);
+    expect(save.adDoublesUsedToday).toBe(1);
+
+    // Same run cannot be doubled twice (e.g. Victory + Continue Endless)
+    const rDup = applyRewardedAdOffer(
+      save,
+      { kind: 'double_shards', amount: 180, runId: 'run_1' },
+      doubledRuns,
+      day
+    );
+    expect(rDup).toEqual({ granted: false, amount: 0 });
+    expect(save.shards).toBe(100 + MAX_AD_DOUBLE_SHARDS);
+    expect(save.adDoublesUsedToday).toBe(1);
+
+    // Late reward for a different run pays the exact recorded amount from when the player tapped
+    const rLateDouble = applyRewardedAdOffer(
+      save,
+      { kind: 'double_shards', amount: 240, runId: 'run_2' },
+      doubledRuns,
+      day
+    );
+    expect(rLateDouble).toEqual({ granted: true, amount: 240 });
+    expect(save.shards).toBe(100 + MAX_AD_DOUBLE_SHARDS + 240);
+
+    // Late free-key reward adds 1 key cleanly
+    const rLateKey = applyRewardedAdOffer(save, { kind: 'free_salvage_key' }, doubledRuns, day);
+    expect(rLateKey).toEqual({ granted: true });
+    expect(save.keys).toBe(1);
+    expect(save.adFreeKeysUsedToday).toBe(1);
+  });
+
+  it('gates Free Salvage key eligibility on holding a crate with 0 keys (even when player can afford one)', () => {
+    const day = new Date(2026, 11, 10, 12, 0, 0);
+    const save = makeBaseSave({
+      adBoostDayKey: '2026-12-10',
+      shards: 5000,
+      standardCrates: 0,
+      keys: 0
+    });
+    expect(canOfferFreeSalvageKey(save, day)).toBe(false);
+
+    save.standardCrates = 1;
+    expect(canOfferFreeSalvageKey(save, day)).toBe(true);
+
+    save.keys = 1;
+    expect(canOfferFreeSalvageKey(save, day)).toBe(false);
+
+    save.keys = 0;
+    expect(grantFreeSalvageKey(save, day)).toBe(true);
+    save.keys = 0; // even after spending the key, daily limit is used
+    expect(canOfferFreeSalvageKey(save, day)).toBe(false);
+  });
+
+  it('reconciles ad-granted Shards and keys through the currency ledger across a two-device merge', () => {
+    const day = new Date(2026, 11, 10, 15, 0, 0);
+    const synced = makeBaseSave({
+      shards: 1000,
+      keys: 0,
+      standardCrates: 1,
+      adBoostDayKey: '2026-12-10'
+    });
+    synced.currencyLedger = undefined;
+    syncCurrencyLedger(synced, 'base');
+
+    const devA: MetaSave = JSON.parse(JSON.stringify(synced));
+    const devB: MetaSave = JSON.parse(JSON.stringify(synced));
+
+    // Device A earns ad-granted Shards (+300) and a free Salvage key (+1)
+    expect(grantDoubleShardsReward(devA, 300, day, 'dev_A')).toBe(300);
+    expect(grantFreeSalvageKey(devA, day, 'dev_A')).toBe(true);
+
+    // Device B independently earns +500 Shards from a run and persists more often
+    for (let i = 0; i < 4; i++) {
+      devB.shards += 125;
+      persistMetaSave(devB, { syncCloud: false, deviceId: 'dev_B' });
+    }
+
+    const mergedAB = mergeSaves(devA, devB);
+    const mergedBA = mergeSaves(devB, devA);
+    // 1000 base + 300 ad double (A) + 500 run (B) = 1800 shards; 0 base + 1 free key (A) = 1 key
+    expect(mergedAB.shards).toBe(1800);
+    expect(mergedAB.keys).toBe(1);
+    expect(mergedAB.adDoublesUsedToday).toBe(1);
+    expect(mergedAB.adFreeKeysUsedToday).toBe(1);
+    expect(mergedBA.shards).toBe(1800);
+    expect(mergedBA.keys).toBe(1);
+  });
+
+  it('defaults missing new ad counters to zero when loading an older save and clamps out-of-range values', () => {
+    const oldRaw = JSON.parse(JSON.stringify(makeBaseSave()));
+    delete oldRaw.adDoublesUsedToday;
+    delete oldRaw.adFreeKeysUsedToday;
+    const parsedOld = parseMetaSaveJson(JSON.stringify(oldRaw))!;
+    expect(parsedOld.adDoublesUsedToday).toBe(0);
+    expect(parsedOld.adFreeKeysUsedToday).toBe(0);
+
+    const badRaw = {
+      ...oldRaw,
+      adBoostsUsedToday: 99,
+      adDoublesUsedToday: 99,
+      adFreeKeysUsedToday: 99
+    };
+    const parsedBad = parseMetaSaveJson(JSON.stringify(badRaw))!;
+    expect(parsedBad.adBoostsUsedToday).toBe(MAX_AD_BOOSTS_PER_DAY);
+    expect(parsedBad.adDoublesUsedToday).toBe(MAX_AD_DOUBLES_PER_DAY);
+    expect(parsedBad.adFreeKeysUsedToday).toBe(MAX_AD_FREE_KEYS_PER_DAY);
   });
 });

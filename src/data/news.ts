@@ -39,8 +39,8 @@ export const BUNDLED_NEWS: NewsEntry[] = [
       '5 Sectors with Distinct Mechanics & Soundtracks: Iron Runway (open tarmac), Ash Flats (Dust Squalls), Sunken Metro (destructible Subway Pillars & Third-Rail surges), Slag Foundry (cycling Smelter Grates), and The Monolith (Gravity & Chrono Rifts).',
       'Ship Equipment (AUX) & Drop Pods: mount and upgrade CIWS Phalanx, Target Painter (focus-fire laser lock), ECM Jammer, Aegis Buckler, Holo-Decoy, or Welder Drone — or double down with Twin AUX hardpoints.',
       'Free Hangar Buildcraft: pair any of 12 Ships, 16 Weapons (with Lv5 Catalyst Evolutions), 9 Cores, and 24 Pick-10 Loadout modules across 3 presets.',
-      'Armory Rarity & Odds: every Coating, Trail, and Aura shows its true 1-in-N rarity across wear floats, rare pattern seeds, and Striker rolls, alongside Salvage & Classified Keys and 5-to-1 Trade-Ups.',
-      'Controls & Quality of Life: Direct 1:1 Drag and Floating Stick support, Pause Build Inspector with Evolution hints, Run-End Damage Breakdown, iCloud save sync, Game Center leaderboards, and optional Armory Scanner Boost.'
+      'Armory Rarity & Odds: every Coating, Trail, and Aura shows its true 1-in-N rarity across wear floats, rare pattern seeds, and Striker rolls, alongside Salvage & Classified Keys and 5-to-1 Armory Forging.',
+      'Controls & Quality of Life: Direct 1:1 Drag and Floating Stick support, Pause Build Inspector with Evolution hints, Run-End Damage Breakdown, iCloud save sync, Game Center leaderboards, and optional rewarded offers.'
     ]
   }
 ];

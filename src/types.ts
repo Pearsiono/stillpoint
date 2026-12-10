@@ -371,6 +371,11 @@ export interface MilestoneDef {
 
 export type ControlMode = 'joystick' | 'direct';
 
+export type RewardedAdOffer =
+  | { kind: 'scanner_boost' }
+  | { kind: 'double_shards'; amount: number; runId: string }
+  | { kind: 'free_salvage_key' };
+
 export interface CurrencyLedgerEntry {
   se: number; // shards earned
   ss: number; // shards spent
@@ -435,6 +440,8 @@ export interface MetaSave {
   lastSeenNewsId: string;
   crateBoostRunsLeft: number;
   adBoostsUsedToday: number;
+  adDoublesUsedToday: number;
+  adFreeKeysUsedToday: number;
   adBoostDayKey: string;
   savedAt: number;
   resetEpoch?: number;
@@ -936,6 +943,7 @@ export interface BossEnclosure {
 }
 
 export interface RunStats {
+  runId?: string;
   elapsed: number;
   score: number;
   kills: number;

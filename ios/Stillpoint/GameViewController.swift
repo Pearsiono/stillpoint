@@ -343,8 +343,8 @@ final class GameViewController: UIViewController, WKScriptMessageHandler, WKNavi
             return
         }
         adsSdkStarted = true
-        // Cap served ad content to PG to match STILLPOINT's 9+ App Store age rating
-        MobileAds.shared.requestConfiguration.maxAdContentRating = .parentalGuidance
+        // Cap served ad content to Teen (T) to match Flak.io's 12+ App Store age rating
+        MobileAds.shared.requestConfiguration.maxAdContentRating = .teen
         MobileAds.shared.start { [weak self] _ in
             DispatchQueue.main.async {
                 self?.loadRewardedAd()

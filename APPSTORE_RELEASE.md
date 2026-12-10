@@ -19,7 +19,7 @@ Everything in the codebase is wired for both **Sideloadly playtesting** (automat
 
 ## 2. Google AdMob Setup (Optional Rewarded Ads)
 1. In [Google AdMob](https://admob.google.com/), add a new **iOS** app for **Flak.io** (select *"Not yet listed on a supported app store"* until Apple approves 1.0).
-2. Create **1 Rewarded** ad unit (e.g. `Armory Scanner Boost`).
+2. Create **1 Rewarded** ad unit (serves all three optional rewarded offers: Scanner Boost, Free Salvage Key, and Double Shards).
 3. Copy your two live IDs:
    - `ADMOB_IOS_APP_ID` (`ca-app-pub-XXXXXXXXXXXXXXXX~YYYYYYYYYY`)
    - `ADMOB_REWARDED_UNIT_ID` (`ca-app-pub-XXXXXXXXXXXXXXXX/YYYYYYYYYY`)
@@ -112,7 +112,7 @@ BUILT FOR IPHONE
 • Choice of Floating Stick or Direct 1:1 Drag controls
 • Full offline play, iCloud save sync, Game Center leaderboards & trials, and tactile haptic feedback
 • Ambient game audio mixing (play alongside your Spotify or Apple Music)
-• 100% Free — zero forced ads, zero banners, zero in-app purchases (optional rewarded Armory boost only)
+• 100% Free — zero forced ads, zero banners, zero in-app purchases (optional rewarded offers only: Scanner Boost, daily Free Salvage Key, and post-run Double Shards)
 ```
 
 ### App Privacy Questionnaire (App Store Connect -> App Privacy)
@@ -123,17 +123,21 @@ BUILT FOR IPHONE
   3. **Usage Data -> Product Interaction** *(Third-Party Advertising, Analytics)* — **Used for Tracking: Yes**
   4. **Identifiers -> Device ID** *(Third-Party Advertising, Fraud Prevention)* — **Used for Tracking: Yes**
   5. **Diagnostics -> Crash Data / Performance Data / Other Diagnostic Data** *(Analytics, App Functionality)* — **Used for Tracking: No**
-- *Already baked into the binary:* `PrivacyInfo.xcprivacy`, `NSUserTrackingUsageDescription`, 42 `SKAdNetworkItems`, `maxAdContentRating = .parentalGuidance`, and `ITSAppUsesNonExemptEncryption = NO`.
+- *Already baked into the binary:* `PrivacyInfo.xcprivacy`, `NSUserTrackingUsageDescription`, 42 `SKAdNetworkItems`, `maxAdContentRating = .teen`, and `ITSAppUsesNonExemptEncryption = NO`.
 
 ### Age Rating Questionnaire
-- Select **Infrequent/Mild** for *Cartoon or Fantasy Violence* (arcade spaceship combat).
-- Carefully review Apple's current questions regarding **loot boxes / randomized virtual items** and **simulated gambling**: Flak.io has **zero** real-money purchases, **zero** IAP, and **zero** gambling — Armory crates and keys are earned and opened exclusively with free in-game currency, and exact `1 IN N` cosmetic odds are shown upfront. Answer according to Apple's exact wording for free gameplay-only cosmetic crates. Target rating: **9+**.
+- Select **Frequent/Intense** (or **Infrequent/Mild**) for *Cartoon or Fantasy Violence* (arcade spaceship combat) so the listing lands cleanly at **12+**, matching `maxAdContentRating = .teen`.
+- Carefully review Apple's current questions regarding **loot boxes / randomized virtual items** and **simulated gambling**: Flak.io has **zero** real-money purchases, **zero** IAP, and **zero** gambling — Armory crates and keys are earned and opened exclusively with free in-game currency, and exact `1 IN N` cosmetic odds are shown upfront. Answer according to Apple's exact wording for free gameplay-only cosmetic crates. Target rating: **12+**.
 
 ### App Review Information -> Notes
 ```
 No login or account is required. All gameplay works fully offline and there are no in-app purchases.
 
-On first launch, the app checks regional consent (Google UMP where required) and then presents Apple's App Tracking Transparency (ATT) prompt roughly 1 second after launch. Optional rewarded video ads (via Google AdMob) are strictly opt-in and only accessible from Armory -> Scanner Boost ("Watch ad"). Players can decline tracking and still play the full game and earn all rewards.
+On first launch, the app checks regional consent (Google UMP where required) and then presents Apple's App Tracking Transparency (ATT) prompt roughly 1 second after launch. Optional rewarded video ads (via Google AdMob) are strictly opt-in and only accessible from three explicit buttons:
+1. Armory -> Crates -> Scanner Boost ("Watch ad", up to 3/day)
+2. Armory -> Crates -> Salvage Crate -> "Watch ad · open 1 crate" (shown when holding a Salvage crate with 0 keys, 1/day)
+3. Run Results (Victory / Hull Destroyed) -> "Watch ad · +N Shards" (shown when a run earns at least 50 Shards, capped at +400 Shards, up to 3/day)
+No ads play automatically, and players can decline tracking and still play the full game and earn all rewards.
 ```
 
 ### Screenshots (Capture 4–6 Portrait Shots on Your iPhone — 6.9" / 6.5" Class)

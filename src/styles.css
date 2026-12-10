@@ -2765,6 +2765,61 @@ a.mini-action-btn {
   white-space: nowrap;
 }
 
+.ad-offer-btn {
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--surface);
+  border: 1px solid rgba(226, 169, 59, 0.52);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: left;
+}
+
+.ad-offer-btn:active:not(:disabled) {
+  background: rgba(226, 169, 59, 0.14);
+}
+
+.ad-offer-btn:disabled {
+  opacity: 0.58;
+  cursor: default;
+}
+
+.ad-offer-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ad-offer-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.ad-offer-done {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 10px;
+  background: rgba(226, 169, 59, 0.08);
+  border: 1px solid rgba(226, 169, 59, 0.35);
+  color: var(--gold);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
 /* Dev Dispatch / Patch Notes Modal */
 .news-list {
   display: flex;

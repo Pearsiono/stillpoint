@@ -42,6 +42,7 @@ import {
   MilestoneDef,
   ModuleId,
   ParryFxId,
+  RewardedAdOffer,
   SectorId,
   SkinId,
   TrailId,
@@ -54,9 +55,13 @@ const DEVICE_ID_STORAGE_KEY = 'stillpoint_device_id';
 export const MAX_DELETED_UIDS = 4000;
 const MAX_LEDGER_DEVICES = 128;
 const ICLOUD_SOFT_BYTE_LIMIT = 900_000;
-export const MAX_AD_BOOSTS_PER_DAY = 2;
+export const MAX_AD_BOOSTS_PER_DAY = 3;
 export const AD_BOOST_RUN_COUNT = 3;
 export const AD_BOOST_CRATE_MULT = 1.5;
+export const MAX_AD_DOUBLES_PER_DAY = 3;
+export const MAX_AD_DOUBLE_SHARDS = 400;
+export const MIN_AD_DOUBLE_SHARDS = 50;
+export const MAX_AD_FREE_KEYS_PER_DAY = 1;
 
 let cachedDeviceId: string | null = null;
 
@@ -220,7 +225,7 @@ function parseDayKeyUtcMs(key: string): number | null {
 
 /**
  * Self-heals an obviously future-dated adBoostDayKey (> 2 days ahead of local today) by clamping it
- * to `today` WITHOUT clearing `adBoostsUsedToday`. That prevents clock-rollback farming today while
+ * to `today` WITHOUT clearing today's used counters. That prevents clock-rollback farming today while
  * ensuring players whose clock was temporarily set ahead are not permanently locked out for years.
  */
 function normalizeFutureAdBoostDay(save: MetaSave, today: string): void {
@@ -237,6 +242,17 @@ function normalizeFutureAdBoostDay(save: MetaSave, today: string): void {
   }
 }
 
+function rolloverAdDayIfNeeded(save: MetaSave, now = new Date()): void {
+  const today = getLocalDayKey(now);
+  normalizeFutureAdBoostDay(save, today);
+  if (today > save.adBoostDayKey) {
+    save.adBoostDayKey = today;
+    save.adBoostsUsedToday = 0;
+    save.adDoublesUsedToday = 0;
+    save.adFreeKeysUsedToday = 0;
+  }
+}
+
 export function getRemainingAdBoostsToday(save: MetaSave, now = new Date()): number {
   const today = getLocalDayKey(now);
   normalizeFutureAdBoostDay(save, today);
@@ -245,18 +261,90 @@ export function getRemainingAdBoostsToday(save: MetaSave, now = new Date()): num
   return Math.max(0, MAX_AD_BOOSTS_PER_DAY - used);
 }
 
-export function grantCrateBoost(save: MetaSave, now = new Date()): boolean {
+export function getRemainingAdDoublesToday(save: MetaSave, now = new Date()): number {
   const today = getLocalDayKey(now);
   normalizeFutureAdBoostDay(save, today);
-  if (today > save.adBoostDayKey) {
-    save.adBoostDayKey = today;
-    save.adBoostsUsedToday = 0;
-  }
+  const used = today > save.adBoostDayKey ? 0 : save.adDoublesUsedToday;
+  return Math.max(0, MAX_AD_DOUBLES_PER_DAY - used);
+}
+
+export function getRemainingAdFreeKeysToday(save: MetaSave, now = new Date()): number {
+  const today = getLocalDayKey(now);
+  normalizeFutureAdBoostDay(save, today);
+  const used = today > save.adBoostDayKey ? 0 : save.adFreeKeysUsedToday;
+  return Math.max(0, MAX_AD_FREE_KEYS_PER_DAY - used);
+}
+
+export function getDoubleShardsReward(shardsEarned: number): number {
+  if (!Number.isFinite(shardsEarned)) return 0;
+  const whole = Math.floor(shardsEarned);
+  if (whole < MIN_AD_DOUBLE_SHARDS) return 0;
+  return Math.min(MAX_AD_DOUBLE_SHARDS, whole);
+}
+
+export function canOfferFreeSalvageKey(save: MetaSave, now = new Date()): boolean {
+  return save.standardCrates > 0 && save.keys === 0 && getRemainingAdFreeKeysToday(save, now) > 0;
+}
+
+export function grantCrateBoost(save: MetaSave, now = new Date()): boolean {
+  rolloverAdDayIfNeeded(save, now);
   if (save.adBoostsUsedToday >= MAX_AD_BOOSTS_PER_DAY) return false;
   save.adBoostsUsedToday += 1;
   save.crateBoostRunsLeft = Math.min(AD_BOOST_RUN_COUNT, save.crateBoostRunsLeft + AD_BOOST_RUN_COUNT);
   persistMetaSave(save);
   return true;
+}
+
+export function grantDoubleShardsReward(
+  save: MetaSave,
+  rawAmount: number,
+  now = new Date(),
+  deviceId?: string
+): number {
+  rolloverAdDayIfNeeded(save, now);
+  if (save.adDoublesUsedToday >= MAX_AD_DOUBLES_PER_DAY) return 0;
+  const granted = Number.isFinite(rawAmount)
+    ? Math.min(MAX_AD_DOUBLE_SHARDS, Math.max(0, Math.floor(rawAmount)))
+    : 0;
+  if (granted <= 0) return 0;
+  save.adDoublesUsedToday += 1;
+  save.shards += granted;
+  persistMetaSave(save, deviceId ? { deviceId } : undefined);
+  return granted;
+}
+
+export function grantFreeSalvageKey(
+  save: MetaSave,
+  now = new Date(),
+  deviceId?: string
+): boolean {
+  rolloverAdDayIfNeeded(save, now);
+  if (save.adFreeKeysUsedToday >= MAX_AD_FREE_KEYS_PER_DAY) return false;
+  save.adFreeKeysUsedToday += 1;
+  save.keys += 1;
+  persistMetaSave(save, deviceId ? { deviceId } : undefined);
+  return true;
+}
+
+export function applyRewardedAdOffer(
+  save: MetaSave,
+  offer: RewardedAdOffer,
+  doubledRunIds: Set<string>,
+  now = new Date(),
+  deviceId?: string
+): { granted: boolean; amount?: number } {
+  if (offer.kind === 'scanner_boost') {
+    if (save.crateBoostRunsLeft > 0) return { granted: false };
+    return { granted: grantCrateBoost(save, now) };
+  }
+  if (offer.kind === 'double_shards') {
+    if (!offer.runId || doubledRunIds.has(offer.runId)) return { granted: false, amount: 0 };
+    const amount = grantDoubleShardsReward(save, offer.amount, now, deviceId);
+    if (amount <= 0) return { granted: false, amount: 0 };
+    doubledRunIds.add(offer.runId);
+    return { granted: true, amount };
+  }
+  return { granted: grantFreeSalvageKey(save, now, deviceId) };
 }
 
 export function consumeCrateBoostRun(save: MetaSave): void {
@@ -533,6 +621,8 @@ export function createDefaultSave(): MetaSave {
     lastSeenNewsId: '',
     crateBoostRunsLeft: 0,
     adBoostsUsedToday: 0,
+    adDoublesUsedToday: 0,
+    adFreeKeysUsedToday: 0,
     adBoostDayKey: getLocalDayKey(),
     savedAt: Date.now(),
     resetEpoch: 0,
@@ -870,6 +960,14 @@ export function parseMetaSaveJson(raw: string): MetaSave | null {
         typeof parsed.adBoostsUsedToday === 'number' && Number.isFinite(parsed.adBoostsUsedToday)
           ? Math.max(0, Math.min(MAX_AD_BOOSTS_PER_DAY, Math.floor(parsed.adBoostsUsedToday)))
           : 0,
+      adDoublesUsedToday:
+        typeof parsed.adDoublesUsedToday === 'number' && Number.isFinite(parsed.adDoublesUsedToday)
+          ? Math.max(0, Math.min(MAX_AD_DOUBLES_PER_DAY, Math.floor(parsed.adDoublesUsedToday)))
+          : 0,
+      adFreeKeysUsedToday:
+        typeof parsed.adFreeKeysUsedToday === 'number' && Number.isFinite(parsed.adFreeKeysUsedToday)
+          ? Math.max(0, Math.min(MAX_AD_FREE_KEYS_PER_DAY, Math.floor(parsed.adFreeKeysUsedToday)))
+          : 0,
       adBoostDayKey:
         typeof parsed.adBoostDayKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.adBoostDayKey)
           ? parsed.adBoostDayKey
@@ -1164,8 +1262,32 @@ export function mergeSaves(local: MetaSave, incoming: MetaSave): MetaSave {
     ? primary.equippedAuraUid
     : effectItems.find((e) => e.slot === 'aura')?.uid ?? starterAura.uid;
 
+  // Merge daily rewarded-ad counters: same day takes the max per offer; different days take the later day's counters
+  const localAdDay = local.adBoostDayKey || '';
+  const incAdDay = incoming.adBoostDayKey || '';
+  let mergedAdDayKey: string;
+  let mergedAdBoostsUsedToday: number;
+  let mergedAdDoublesUsedToday: number;
+  let mergedAdFreeKeysUsedToday: number;
+  if (localAdDay === incAdDay) {
+    mergedAdDayKey = localAdDay;
+    mergedAdBoostsUsedToday = Math.max(local.adBoostsUsedToday ?? 0, incoming.adBoostsUsedToday ?? 0);
+    mergedAdDoublesUsedToday = Math.max(local.adDoublesUsedToday ?? 0, incoming.adDoublesUsedToday ?? 0);
+    mergedAdFreeKeysUsedToday = Math.max(local.adFreeKeysUsedToday ?? 0, incoming.adFreeKeysUsedToday ?? 0);
+  } else {
+    const later = localAdDay > incAdDay ? local : incoming;
+    mergedAdDayKey = later.adBoostDayKey;
+    mergedAdBoostsUsedToday = later.adBoostsUsedToday ?? 0;
+    mergedAdDoublesUsedToday = later.adDoublesUsedToday ?? 0;
+    mergedAdFreeKeysUsedToday = later.adFreeKeysUsedToday ?? 0;
+  }
+
   return {
     ...primary,
+    adBoostDayKey: mergedAdDayKey,
+    adBoostsUsedToday: Math.max(0, Math.min(MAX_AD_BOOSTS_PER_DAY, mergedAdBoostsUsedToday)),
+    adDoublesUsedToday: Math.max(0, Math.min(MAX_AD_DOUBLES_PER_DAY, mergedAdDoublesUsedToday)),
+    adFreeKeysUsedToday: Math.max(0, Math.min(MAX_AD_FREE_KEYS_PER_DAY, mergedAdFreeKeysUsedToday)),
     shards: Math.max(0, mergedTotals.shards),
     keys: Math.max(0, mergedTotals.keys),
     classifiedKeys: Math.max(0, mergedTotals.classifiedKeys),

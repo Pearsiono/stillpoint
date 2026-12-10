@@ -2,7 +2,6 @@ import './styles.css';
 import { sound } from './audio';
 import { bridge } from './bridge';
 import {
-  grantCrateBoost,
   loadMetaSave,
   mergeSaves,
   parseMetaSaveJson,
@@ -158,13 +157,8 @@ function bootstrap(): void {
     overlays.refreshExternalState();
   });
 
-  bridge.onLateReward(() => {
-    if (grantCrateBoost(save)) {
-      sound.playLevelUp();
-      bridge.haptic('success');
-      overlays.showToast('Scanner boost granted');
-      overlays.refreshExternalState();
-    }
+  bridge.onLateReward((offer) => {
+    overlays.handleLateAdReward(offer);
   });
 
   bridge.onPrivacyOptionsChange(() => {

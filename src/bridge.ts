@@ -1,3 +1,5 @@
+import { RewardedAdOffer } from './types';
+
 export type HapticKind = 'light' | 'medium' | 'heavy' | 'success' | 'warning' | 'error';
 export type AppLifecycleEvent = 'resign' | 'active' | 'audio_began' | 'audio_ended';
 
@@ -6,6 +8,7 @@ export interface RewardedAdResult {
   rewarded: boolean;
   preview?: boolean;
   reason?: string;
+  offer?: RewardedAdOffer;
 }
 
 declare global {
@@ -59,12 +62,13 @@ class NativeBridge {
   private adReady = false;
   private privacyOptionsRequired = false;
   private pendingAdResolve: ((res: RewardedAdResult) => void) | null = null;
+  private pendingAdOffer: RewardedAdOffer | null = null;
   private lifecycleListeners = new Set<(ev: AppLifecycleEvent) => void>();
   private cloudSaveListeners = new Set<(json: string) => void>();
   private cloudQuotaListeners = new Set<() => void>();
   private gcListeners = new Set<(ready: boolean) => void>();
   private adListeners = new Set<(ready: boolean) => void>();
-  private lateRewardListeners = new Set<() => void>();
+  private lateRewardListeners = new Set<(offer: RewardedAdOffer) => void>();
   private privacyListeners = new Set<(required: boolean) => void>();
 
   constructor() {
@@ -95,12 +99,14 @@ class NativeBridge {
       };
       window.__stillpointOnAdResult = (res: RewardedAdResult) => {
         const resolve = this.pendingAdResolve;
+        const offer = this.pendingAdOffer;
         this.pendingAdResolve = null;
+        this.pendingAdOffer = null;
         if (resolve) {
-          resolve(res);
-        } else if (res.ok && res.rewarded) {
+          resolve(offer ? { ...res, offer } : res);
+        } else if (res.ok && res.rewarded && offer) {
           // Honour a rewarded ad that completed after the 240s safety timeout (e.g. player returned from App Store)
-          for (const fn of this.lateRewardListeners) fn();
+          for (const fn of this.lateRewardListeners) fn(offer);
         }
       };
       window.__stillpointOnPrivacyOptionsChange = (required: boolean) => {
@@ -266,9 +272,13 @@ class NativeBridge {
     return () => this.adListeners.delete(fn);
   }
 
-  onLateReward(fn: () => void): () => void {
+  onLateReward(fn: (offer: RewardedAdOffer) => void): () => void {
     this.lateRewardListeners.add(fn);
     return () => this.lateRewardListeners.delete(fn);
+  }
+
+  getPendingAdOffer(): RewardedAdOffer | null {
+    return this.pendingAdOffer ? { ...this.pendingAdOffer } : null;
   }
 
   isPrivacyOptionsRequired(): boolean {
@@ -292,15 +302,26 @@ class NativeBridge {
     }
   }
 
-  requestRewardedAd(): Promise<RewardedAdResult> {
+  requestRewardedAd(offer: RewardedAdOffer = { kind: 'scanner_boost' }): Promise<RewardedAdResult> {
     if (this.pendingAdResolve) {
       return Promise.resolve({ ok: false, rewarded: false, reason: 'busy' });
     }
+    const recordedOffer: RewardedAdOffer = { ...offer };
+    this.pendingAdOffer = recordedOffer;
+
     if (!this.isNativeAdsEnabled()) {
-      // Sideloadly / web preview mode: simulate a short calibration pass so UI & boost flow can be tested cleanly
+      // Sideloadly / web preview mode: simulate a short calibration pass so every offer flow can be tested cleanly
       return new Promise((resolve) => {
+        const wrappedResolve = (res: RewardedAdResult) => {
+          this.pendingAdResolve = null;
+          this.pendingAdOffer = null;
+          resolve(res);
+        };
+        this.pendingAdResolve = wrappedResolve;
         window.setTimeout(() => {
-          resolve({ ok: true, rewarded: true, preview: true });
+          if (this.pendingAdResolve === wrappedResolve) {
+            wrappedResolve({ ok: true, rewarded: true, preview: true, offer: recordedOffer });
+          }
         }, 900);
       });
     }
@@ -313,8 +334,9 @@ class NativeBridge {
       this.pendingAdResolve = wrappedResolve;
       safetyTimer = window.setTimeout(() => {
         if (this.pendingAdResolve === wrappedResolve) {
+          // Keep pendingAdOffer intact so a late reward arriving after 240s still pays the recorded offer.
           this.pendingAdResolve = null;
-          resolve({ ok: false, rewarded: false, reason: 'Ad timed out' });
+          resolve({ ok: false, rewarded: false, reason: 'Ad timed out', offer: recordedOffer });
         }
       }, 240000);
       try {
@@ -322,6 +344,7 @@ class NativeBridge {
       } catch {
         window.clearTimeout(safetyTimer);
         this.pendingAdResolve = null;
+        this.pendingAdOffer = null;
         resolve({ ok: false, rewarded: false, reason: 'Unavailable' });
       }
     });

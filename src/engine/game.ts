@@ -166,6 +166,7 @@ export class StillpointGame {
   stats!: RunStats;
 
   private nextEntityId = 1;
+  private runSeq = 0;
   private realTime = 0;
   private worldTime = 0;
   private cameraX = 0;
@@ -913,6 +914,7 @@ export class StillpointGame {
     this.seedInitialSectorEnv();
 
     this.stats = {
+      runId: `r_${Date.now().toString(36)}_${++this.runSeq}`,
       elapsed: 0,
       score: 0,
       kills: 0,
