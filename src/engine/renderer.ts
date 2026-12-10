@@ -95,7 +95,7 @@ const RUIN_CELL = 440;
 const RUIN_KEYS: RuinPropKey[] = ['slab', 'girder', 'gear', 'pillar', 'hazard_plate'];
 
 // Pre-allocated frame sequence keys for multi-stage hand-painted VFX sprites
-const FX_ACID_POOL = ['fx_acid_pool_0', 'fx_acid_pool_1', 'fx_acid_pool_2', 'fx_acid_pool_3'] as const;
+const FX_ACID_POOL = ['fx_acid_pool_0', 'fx_acid_pool_1'] as const;
 const FX_VOID_CRATER_PULSE = [
   'fx_void_crater_0',
   'fx_void_crater_1',
@@ -180,7 +180,8 @@ export class WastelandRenderer {
     phase: number,
     angle = 0,
     alpha = 1,
-    crossfade = true
+    crossfade = true,
+    continuous = false
   ): boolean {
     const n = keys.length;
     if (n === 0 || alpha <= 0.005) return false;
@@ -202,11 +203,11 @@ export class WastelandRenderer {
 
     const i1 = (i0 + 1) % n;
     const frac = p - i0;
-    const blend = Math.max(0, (frac - 0.55) / 0.45);
+    const blend = continuous ? frac : Math.max(0, (frac - 0.55) / 0.45);
     const smooth = blend * blend * (3 - 2 * blend);
     const baseAlpha = ctx.globalAlpha;
 
-    ctx.globalAlpha = baseAlpha * alpha * (1 - smooth * 0.65);
+    ctx.globalAlpha = baseAlpha * alpha * (1 - smooth * (continuous ? 0.85 : 0.65));
     ctx.drawImage(im0, -half, -half, size, size);
 
     if (smooth > 0.01) {
@@ -934,7 +935,7 @@ export class WastelandRenderer {
         ? 'SQUALL INCOMING ››'
         : '‹‹ SQUALL INCOMING'
       : state.player.inStillpoint
-        ? 'STILLPOINT · WIND CUT'
+        ? 'FOCUS · WIND CUT'
         : dirRight
           ? 'DUST SQUALL ›››'
           : '‹‹‹ DUST SQUALL';
@@ -1235,9 +1236,10 @@ export class WastelandRenderer {
       ctx.translate(h.x, h.y);
 
       if (h.kind === 'acid_pool') {
-        // 4-stage painted Metal-Slug bubbling caustic slime puddle (zero flat vector ring!)
+        // Direct 90-degree top-down stylized chemical swirl (F1 <-> F4 smooth liquid churn, rotation-invariant!)
         const breathe = 1 + Math.sin(realTime * 2.4 + h.id * 1.1) * 0.025;
         const size = h.radius * 2.24 * breathe;
+        const churnAngle = h.id * 1.37 + Math.sin(realTime * 0.9 + h.id) * 0.14;
 
         ctx.globalAlpha = fade * (h.evolved ? 0.52 : 0.38);
         ctx.drawImage(sprites.get('glow_emerald'), -h.radius * 1.18, -h.radius * 1.18, h.radius * 2.36, h.radius * 2.36);
@@ -1247,9 +1249,10 @@ export class WastelandRenderer {
           ctx,
           FX_ACID_POOL,
           size,
-          realTime * 1.7 + h.id * 0.67,
-          h.id * 1.37,
+          realTime * 1.15 + h.id * 0.67,
+          churnAngle,
           fade * 0.96,
+          true,
           true
         );
         if (!drew) {

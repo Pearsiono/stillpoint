@@ -533,7 +533,7 @@ export class OverlayController {
 
     return `
       <div class="battle-tab">
-        <div class="brand-wordmark">STILLPOINT</div>
+        <div class="brand-wordmark">FLAK.IO</div>
 
         <div class="chapter-carousel">
           <button class="carousel-arrow" id="btn-sec-prev" aria-label="Previous sector">
@@ -1181,7 +1181,7 @@ export class OverlayController {
         <div class="fx-mode-row">
           <button class="preset-pill ${this.fxDemoMode === 'auto' ? 'active' : ''}" data-fxdemo="auto">Auto</button>
           <button class="preset-pill ${this.fxDemoMode === 'flight' ? 'active' : ''}" data-fxdemo="flight">Exhaust</button>
-          <button class="preset-pill ${this.fxDemoMode === 'stillpoint' ? 'active' : ''}" data-fxdemo="stillpoint">Stillpoint</button>
+          <button class="preset-pill ${this.fxDemoMode === 'stillpoint' ? 'active' : ''}" data-fxdemo="stillpoint">Focus</button>
         </div>
         <div class="fx-equipped-line">
           <span style="color:${RARITY_META[tMeta.rarity].color}">${tMeta.name}</span>
@@ -1281,7 +1281,7 @@ export class OverlayController {
           <div class="modal-head">
             <div class="modal-title" style="color:${rar.color}">${meta.name}</div>
             <span class="mono" style="font-size:11px;font-weight:700;color:var(--muted)">
-              ${item.slot === 'trail' ? 'Thruster exhaust' : 'Stillpoint aura'}
+              ${item.slot === 'trail' ? 'Thruster exhaust' : 'Focus aura'}
             </span>
           </div>
 
@@ -1585,7 +1585,7 @@ export class OverlayController {
             </button>
           </div>
           <div class="settings-foot">
-            <span>STILLPOINT ${APP_VERSION_LABEL}</span>
+            <span>Flak.io ${APP_VERSION_LABEL}</span>
             <div style="display:flex;gap:14px;align-items:center">
               ${
                 bridge.isPrivacyOptionsRequired()
@@ -1604,10 +1604,10 @@ export class OverlayController {
   private buildFieldManualModal(): string {
     const pages: Array<{ title: string; points: string[] }> = [
       {
-        title: 'Move & Stillpoint',
+        title: 'Move & Focus',
         points: [
           '<strong>Hold and drag</strong> anywhere to steer your ship. Switch between Floating Stick and 1:1 Direct Drag anytime in Settings.',
-          '<strong>Lift your thumb</strong> to enter Stillpoint slow-motion and trigger your equipped <strong>Core</strong>.',
+          '<strong>Lift your thumb</strong> to enter Focus slow-motion and trigger your equipped <strong>Core</strong>.',
           'Moving recharges <strong>Focus</strong>. Skimming close to enemy fire builds <strong>Graze</strong> combos and fills <strong>Momentum</strong>.'
         ]
       },
@@ -1714,7 +1714,7 @@ export class OverlayController {
           <div class="modal-head"><div class="modal-title">Privacy</div></div>
           <div class="manual-card">
             <div class="manual-points">
-              <div class="manual-point"><strong>Optional rewarded ads only.</strong> STILLPOINT never shows banner or forced ads. If you tap Watch ad for a Scanner Boost, Google AdMob serves a rewarded video. You can decline Apple's tracking prompt or update regional ad consent choices at any time and still play the full game.</div>
+              <div class="manual-point"><strong>Optional rewarded ads only.</strong> Flak.io never shows banner or forced ads. If you tap Watch ad for a Scanner Boost, Google AdMob serves a rewarded video. You can decline Apple's tracking prompt or update regional ad consent choices at any time and still play the full game.</div>
               <div class="manual-point"><strong>Local &amp; iCloud saves.</strong> Your progress is stored on your device. On App Store builds signed into iCloud, Apple iCloud Key-Value Storage keeps your save synced privately across your own devices.</div>
               <div class="manual-point"><strong>Game Center (optional).</strong> When signed into Apple Game Center, high scores and trial achievements sync directly with Apple's Game Center service.</div>
               <div class="manual-point"><strong>Contact &amp; deletion.</strong> Wipe local progress anytime via Settings &rarr; Reset, or email <strong>pearce.byrnes@gmail.com</strong> with privacy questions.</div>
@@ -1748,7 +1748,7 @@ export class OverlayController {
             ${
               isExport
                 ? 'Copy this code and keep it somewhere safe to move your progress between devices.'
-                : 'Paste a STILLPOINT backup code (SP1:...) below to restore your progress.'
+                : 'Paste a Flak.io backup code (SP1:...) below to restore your progress.'
             }
           </div>
           <textarea class="save-code-box" id="save-code-input" ${isExport ? 'readonly' : 'placeholder="SP1:..."'}>${code}</textarea>

@@ -1,4 +1,4 @@
-# STILLPOINT — App Store 1.0 Release Guide
+# Flak.io — App Store 1.0 Release Guide
 
 Everything in the codebase is wired for both **Sideloadly playtesting** (automatic on push to `main`) and **signed App Store / TestFlight releases** (one-click manual GitHub Actions workflow — **no Mac required**).
 
@@ -18,7 +18,7 @@ Everything in the codebase is wired for both **Sideloadly playtesting** (automat
 ---
 
 ## 2. Google AdMob Setup (Optional Rewarded Ads)
-1. In [Google AdMob](https://admob.google.com/), add a new **iOS** app for **STILLPOINT** (select *"Not yet listed on a supported app store"* until Apple approves 1.0).
+1. In [Google AdMob](https://admob.google.com/), add a new **iOS** app for **Flak.io** (select *"Not yet listed on a supported app store"* until Apple approves 1.0).
 2. Create **1 Rewarded** ad unit (e.g. `Armory Scanner Boost`).
 3. Copy your two live IDs:
    - `ADMOB_IOS_APP_ID` (`ca-app-pub-XXXXXXXXXXXXXXXX~YYYYYYYYYY`)
@@ -74,7 +74,7 @@ Create the app in **App Store Connect -> My Apps -> `+` -> New App**:
 - **Support URL:** `https://pearsiono.github.io/stillpoint/support.html`
 
 ### Name & Subtitle
-- **Name (10/30):** `STILLPOINT`
+- **Name (7/30):** `Flak.io`
 - **Subtitle (28/30):** `One-Thumb Bullet-Hell Action`
 
 ### Promotional Text (162/170)
@@ -89,10 +89,10 @@ roguelike,shmup,arcade,shooter,offline,slow motion,sci fi,survivor,spaceship,dod
 
 ### Description
 ```
-STILLPOINT is a tactile, hand-painted bullet-hell roguelike built from the ground up for one-thumb portrait play on iPhone.
+Flak.io is a tactile, hand-painted bullet-hell roguelike built from the ground up for one-thumb portrait play on iPhone.
 
 HOLD TO WEAVE. LIFT TO SLOW TIME.
-Your weapons fire automatically so every ounce of attention stays on threading bullet curtains. Drag anywhere to dodge and graze incoming fire for Focus, then lift your thumb to enter Stillpoint slow-motion and trigger your ship's Core. Manage your gauge carefully — drain Focus to zero and your reactor stalls, locking out slow-motion until it vents.
+Your weapons fire automatically so every ounce of attention stays on threading bullet curtains. Drag anywhere to dodge and graze incoming fire for Focus, then lift your thumb to enter Focus slow-motion and trigger your ship's Core. Manage your gauge carefully — drain Focus to zero and your reactor stalls, locking out slow-motion until it vents.
 
 FIVE DISTINCT WASTELAND SECTORS
 Each sector brings its own original synth soundtrack and movement-driven hazard:
@@ -106,7 +106,7 @@ DEEP BUILDCRAFTING — ZERO PAYWALLS
 • 12 Ships, 16 Dual-State Weapons (+ Lv5 Catalyst Evolutions), and 9 Swappable Cores — mix freely in the Hangar
 • 6 Ship Equipment (AUX) Drop-Pod Systems — mount and upgrade CIWS Phalanx, Target Painter, ECM Jammer, Aegis Buckler, Holo-Decoy, or Welder Drone mid-run, or double down with Twin AUX hardpoints
 • 24 Pick-10 Loadout Modules (with risk-reward negative-cost traits) saved across 3 presets, plus 20 Wildcard Relics, 8 Pacts, and 5 Stackable Difficulty Modifiers
-• 21 Ship Coating Families, 8 Thruster Trails, and 8 Stillpoint Auras earned purely through gameplay — featuring deterministic Pattern Seeds, Float Wear, exact "1 IN N" rarity odds, and 5-to-1 Trade-Ups
+• 21 Ship Coating Families, 8 Thruster Trails, and 8 Focus Auras earned purely through gameplay — featuring deterministic Pattern Seeds, Float Wear, exact "1 IN N" rarity odds, and 5-to-1 Armory Forging
 
 BUILT FOR IPHONE
 • Choice of Floating Stick or Direct 1:1 Drag controls
@@ -127,7 +127,7 @@ BUILT FOR IPHONE
 
 ### Age Rating Questionnaire
 - Select **Infrequent/Mild** for *Cartoon or Fantasy Violence* (arcade spaceship combat).
-- Carefully review Apple's current questions regarding **loot boxes / randomized virtual items** and **simulated gambling**: STILLPOINT has **zero** real-money purchases, **zero** IAP, and **zero** gambling — Armory crates and keys are earned and opened exclusively with free in-game currency, and exact `1 IN N` cosmetic odds are shown upfront. Answer according to Apple's exact wording for free gameplay-only cosmetic crates. Target rating: **9+**.
+- Carefully review Apple's current questions regarding **loot boxes / randomized virtual items** and **simulated gambling**: Flak.io has **zero** real-money purchases, **zero** IAP, and **zero** gambling — Armory crates and keys are earned and opened exclusively with free in-game currency, and exact `1 IN N` cosmetic odds are shown upfront. Answer according to Apple's exact wording for free gameplay-only cosmetic crates. Target rating: **9+**.
 
 ### App Review Information -> Notes
 ```
@@ -137,7 +137,7 @@ On first launch, the app checks regional consent (Google UMP where required) and
 ```
 
 ### Screenshots (Capture 4–6 Portrait Shots on Your iPhone — 6.9" / 6.5" Class)
-1. Mid-combat Stillpoint slow-motion with bullet grazing & Core trigger
+1. Mid-combat Focus slow-motion with bullet grazing & Core trigger
 2. Boss fight with weapon evolutions & twin AUX firing
 3. Level-up Evolution or Supply Drop Pod draft cards
 4. Hangar & Pick-10 Loadout buildcrafting screen

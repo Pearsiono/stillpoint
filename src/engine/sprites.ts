@@ -137,7 +137,7 @@ class SpriteBank {
 
     // Multi-frame hand-painted floor hazard, enemy status & sector zone VFX sequences
     for (const [prefix, count] of [
-      ['fx_acid_pool', 4],
+      ['fx_acid_pool', 2],
       ['fx_void_crater', 4],
       ['fx_singularity', 4],
       ['fx_chrono_rift', 4],

@@ -31,7 +31,7 @@ export const SECTORS: Record<SectorId, SectorDef> = {
     bossIntervalScale: 0.98,
     unlockCost: 0,
     mechanicName: 'Dust Squalls',
-    mechanicDesc: 'Crosswinds curve enemy fire and boost tailwinds. Stillpoint cuts through wind.'
+    mechanicDesc: 'Crosswinds curve enemy fire and boost tailwinds. Focus cuts through wind.'
   },
   helix: {
     id: 'helix',

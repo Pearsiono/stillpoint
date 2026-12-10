@@ -17,11 +17,11 @@ export const BUNDLED_NEWS: NewsEntry[] = [
     id: 'welcome_1_0_0',
     date: '2026-12-04',
     kind: 'announcement',
-    title: 'Welcome to STILLPOINT 1.0',
+    title: 'Welcome to Flak.io 1.0',
     summary:
-      'STILLPOINT is live on iPhone — a free, offline-ready one-thumb bullet-hell roguelike with zero forced ads and zero in-app purchases.',
+      'Flak.io is live on iPhone — a free, offline-ready one-thumb bullet-hell roguelike with zero forced ads and zero in-app purchases.',
     bullets: [
-      'Hold and drag to weave, graze enemy fire to recharge Focus, and lift your thumb to enter Stillpoint slow-motion without triggering Reactor Stall.',
+      'Hold and drag to weave, graze enemy fire to recharge Focus, and lift your thumb to enter Focus slow-motion without triggering Reactor Stall.',
       'Build freely in the Hangar with 12 Ships, 16 evolving dual-state Weapons, 9 Cores, and 24 Pick-10 Loadout modules.',
       'Intercept mid-run Supply Drop Pods to mount up to 2 Ship Equipment (AUX) utility systems — including twin-mounting the same system twice.',
       'Fight across 5 Sectors with unique movement-driven arena mechanics and original synth soundtracks, then chase rare 1-in-N Coatings, Trails, and Auras in the Armory.'
